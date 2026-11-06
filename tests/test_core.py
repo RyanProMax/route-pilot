@@ -98,13 +98,13 @@ class RoutingTests(unittest.TestCase):
         compiled=routing.rules('VPS',['DOMAIN-SUFFIX,binance.com,DIRECT','DOMAIN-SUFFIX,example.org,Foreign','GEOIP,CN,DIRECT','MATCH,DIRECT'])
         self.assertLess(compiled.index('DOMAIN-SUFFIX,binance.com,VPS'),compiled.index('DOMAIN-SUFFIX,binance.com,DIRECT'))
         self.assertIn('DOMAIN-SUFFIX,example.org,VPS',compiled)
-        self.assertEqual(compiled[-1],'MATCH,DIRECT')
+        self.assertEqual(compiled[-1],'MATCH,VPS')
         self.assertIn('DOMAIN-SUFFIX,qpic.cn,DIRECT',compiled)
     def test_unsupported_rule_dependencies_fail_closed(self):
         with self.assertRaises(ValueError):routing.rules('VPS',['RULE-SET,missing,DIRECT','MATCH,VPS'])
     def test_dns_uses_domestic_resolver_without_tls_bypass(self):
         d=routing.dns({},routing.rules('VPS'))
-        self.assertEqual(d['nameserver-policy']['+.qq.com'],d['direct-nameserver'])
+        self.assertEqual(d['nameserver-policy']['rule-set:'+routing.CN_PROVIDER],d['direct-nameserver'])
         self.assertNotIn('skip-cert-verify',json.dumps(d))
     def test_shadowrocket_pins_business_before_domestic(self):
         config=routing.shadowrocket()
