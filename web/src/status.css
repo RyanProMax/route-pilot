@@ -121,7 +121,7 @@ button { font: inherit; }
 .status-table .ant-table-thead > tr > th:last-child, .status-table .ant-table-tbody > tr > td:last-child { padding-right: 24px; }
 .check-name { font-weight: 400; white-space: nowrap; }
 .check-label { display: inline-flex; align-items: center; gap: 10px; }
-.check-rate, .check-latency { font-size: 13px; white-space: nowrap; }
+.check-latency { font-size: 13px; white-space: nowrap; }
 .check-latency, .link-awaiting { color: var(--rp-muted); }
 .link-awaiting { font-size: 13px; }
 .history-bars { height: 23px; min-width: 0; width: 100%; }
@@ -181,11 +181,10 @@ button { font: inherit; }
   .host-metrics { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .status-table .ant-table-thead, .status-table colgroup { display: none; }
   .status-table table, .status-table tbody { display: block; }
-  .status-table .ant-table-row { display: grid; grid-template-columns: 1fr auto auto; gap: 14px 12px; padding: 22px 0; margin-inline: 20px; border-top: 1px solid var(--rp-line); }
+  .status-table .ant-table-row { display: grid; grid-template-columns: 1fr auto; gap: 14px 12px; padding: 22px 0; margin-inline: 20px; border-top: 1px solid var(--rp-line); }
   .status-table .ant-table-tbody > tr > td { display: block; height: auto; padding: 0; border: 0; }
   .status-table .check-name { grid-column: 1; grid-row: 1; font-size: 16px; }
-  .status-table .check-rate { grid-column: 2; grid-row: 1; }
-  .status-table .check-latency { grid-column: 3; grid-row: 1; min-width: 48px; }
+  .status-table .check-latency { grid-column: 2; grid-row: 1; min-width: 48px; }
   .status-table .check-history { grid-column: 1 / -1; grid-row: 2; }
   .history-bars { height: 24px; gap: 2px !important; }
   .history-legend { gap: 16px !important; }
@@ -201,8 +200,7 @@ button { font: inherit; }
 
 @media (max-width: 820px) {
   .status-table .ant-table-tbody > tr > td:first-child, .status-table .ant-table-tbody > tr > td:last-child { padding-inline: 0; }
-  .status-table .check-rate::before { content: '成功率 '; color: var(--rp-muted); font-size: 11px; }
-  .status-table .check-latency::before { content: '延迟 '; color: var(--rp-muted); font-size: 11px; }
+  .status-table .check-latency::before { content: '最新 '; color: var(--rp-muted); font-size: 11px; }
   .history-footer { border-top: 1px solid var(--rp-line); }
 }
 @media (max-width: 600px) {
@@ -220,7 +218,7 @@ button { font: inherit; }
   .pill-list button { padding: 4px 9px; font-size: 12px; }
   .status-table .ant-table-row { margin-inline: 16px; }
   .status-table .check-name { font-size: 14px; }
-  .check-rate, .check-latency { font-size: 12px; }
+  .check-latency { font-size: 12px; }
   .history-bars { height: 21px; }
   .history-footer { padding: 20px 16px; }
   .events-section { padding: 18px 16px 8px; }

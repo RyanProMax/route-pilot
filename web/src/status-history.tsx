@@ -9,6 +9,9 @@ export const labels = {
   edge4: 'IPv4 入口',
   edge6: 'IPv6 入口',
   link: '入口质量',
+  'quality-speed': '下载速度',
+  'quality-delay': '首包延迟',
+  'quality-stability': '连接成功率',
   connections: '节点连接数',
 } as const;
 export const states = {
@@ -55,9 +58,10 @@ export function HistoryBars({ item, data, instanceId, activeTooltip, setActiveTo
             const connections = interval?.connectRate == null ? '未采集' : Number(interval.connectRate.toFixed(2)) + '%';
             const hasConnections = item.id === 'connections' && count !== null;
             const isLink = item.id === 'link';
-            const label = isLink ? states[status].label + '，平均建连延时 ' + latency + '，建连成功率 ' + connections + '，Ping 应答率 ' + replies : hasConnections
+            const measured = item.id.startsWith('quality-') ? count ?? (item.id === 'quality-speed' ? '本时段无测速结果 · 每小时采样' : '未采样') : null;
+            const label = measured ?? (isLink ? states[status].label + '，平均建连延时 ' + latency + '，建连成功率 ' + connections + '，Ping 应答率 ' + replies : hasConnections
               ? (credentials !== null ? credentials + ' 个凭证，' : '') + count + ' 条连接'
-              : states[status].label;
+              : states[status].label);
             const height = item.id === 'connections' && count !== null
               ? ({ '<10': '18%', '<30': '35%', '<50': '55%', '<100': '75%', '≥100': '100%' } as Record<string, string>)[count]
               : '100%';
@@ -66,7 +70,7 @@ export function HistoryBars({ item, data, instanceId, activeTooltip, setActiveTo
                 key={start}
                 title={
                   <Flex vertical gap={6} className="history-tooltip">
-                    {isLink ? <dl className="link-interval-metrics">
+                    {measured !== null ? <Typography.Text>{measured}</Typography.Text> : isLink ? <dl className="link-interval-metrics">
                       <dt>区间质量</dt><dd><Badge color={states[status].color} text={states[status].label} /></dd>
                       <dt>平均建连延时</dt><dd>{latency}</dd>
                       <dt>建连成功率</dt><dd>{connections}</dd>

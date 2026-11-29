@@ -1,3 +1,5 @@
+import { shadowrocketProfile } from "./shadowrocket-profile.mjs";
+import { macQuality } from "./web-quality.mjs";
 const sessionName = '__Host-routepilot';
 const views = {
   credentials: ['凭证管理', 'credentials', 2],
@@ -29,6 +31,8 @@ async function sessionState(request, env, url) {
 export default {
   async fetch(request, env) {
     const url = new URL(request.url);
+    if (url.pathname.startsWith('/profile/')) return shadowrocketProfile(request, env);
+    if (url.pathname === '/quality/tokyo.json') return macQuality(request, env);
     if (!['GET', 'HEAD'].includes(request.method) || !['/', '/index.html'].includes(url.pathname)) return env.ASSETS.fetch(request);
     const [state, asset] = await Promise.all([
       request.method === 'HEAD' ? 'unknown' : sessionState(request, env, url),
@@ -46,7 +50,12 @@ export default {
     const view = state !== 'guest' && Object.hasOwn(views, page) ? views[page] : null;
     const nav = view?.[1] ?? 'overview';
     return new HTMLRewriter()
-      .on('#root', { element: el => el.setAttribute('data-session', state) })
+      .on('#root', { element(el) {
+        el.setAttribute('data-session', state);
+        if (state === 'admin' && /^[a-f0-9]{24},[a-f0-9]{24}$/.test(env.CREDENTIAL_GROUP_MEMBERS ?? '')) {
+          el.setAttribute('data-credential-group', env.CREDENTIAL_GROUP_MEMBERS);
+        }
+      } })
       .on('[data-shell-account]', { element(el) {
         if (el.getAttribute('data-shell-account') === state) el.removeAttribute('hidden');
         else el.remove();

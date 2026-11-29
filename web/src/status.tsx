@@ -17,9 +17,6 @@ import { InstanceNavigation } from './instance-navigation';
 import { HistoryBars, labels, states, windows, displayTime } from './status-history';
 import { measurementFresh } from './freshness';
 
-// Older public Workers omit the link measurement. Keep that distinct from a measured failure.
-const unpublishedLink: Item = { id: 'link', at: null, status: 'unknown', rate: null, latency: null, history: [] };
-
 const number = (value: number) => value.toLocaleString('zh-CN');
 
 export type PrivateNode = {
@@ -101,8 +98,15 @@ export function StatusOverview({ initial, pending, privateNode, hidden }: {
 
   const stale = Boolean(data && (!online || !measurementFresh(data.at, now) || error));
   const checks = data?.checks ?? [];
-  const rows = data && !checks.some(item => item.id === 'link') ? [...checks, unpublishedLink] : checks;
+  const order: Item['id'][] = ['connections', 'quality-stability', 'quality-speed', 'quality-delay'];
+  const rows = data ? order.flatMap(id => {
+    const item = checks.find(check => check.id === id);
+    return item ? [item] : id.startsWith('quality-')
+      ? [{id, status:'unknown' as const, at:null, latency:null,rate:null,history:Array<State>(72).fill('unknown')}]
+      : [];
+  }) : [];
   const currentState = (item: Item): State =>
+    item.id.startsWith('quality-') ? item.at !== null && now - item.at < (item.id === 'quality-speed' ? 3900 : 900) ? item.status : 'unknown' :
     data && measurementFresh(item.at, data.at, item.freshFor) ? item.status : 'unknown';
   const reportFresh = Boolean(data && measurementFresh(data.lastReport, data.at, data.freshFor));
   const traffic = remainingTraffic(data?.traffic, reportFresh, now);
@@ -135,26 +139,14 @@ export function StatusOverview({ initial, pending, privateNode, hidden }: {
       ),
     },
     {
-      title: '成功率',
-      key: 'rate',
-      align: 'right',
-      width: 84,
-      className: 'check-rate',
-      render: (_, item) => (
-        <span aria-label={'成功率 ' + (item.rate === null ? '暂无数据' : item.rate.toFixed(2) + '%')}>
-          {item.rate === null ? '—' : Number(item.rate.toFixed(2)) + '%'}
-        </span>
-      ),
-    },
-    {
-      title: '延迟',
+      title: '最新值',
       key: 'latency',
       align: 'right',
       width: 102,
       className: 'check-latency',
       render: (_, item) => {
-        const latency = currentState(item) === 'unknown' || item.latency === null ? '—' : item.latency + ' ms';
-        return <span aria-label={(item.id === 'link' ? '链路延迟 ' : '建连耗时 ') + latency}>{latency}</span>;
+        if (item.id.startsWith('quality-')) return <span title={(item.id === 'quality-delay' ? 'YouTube · ' : '') + (item.at === null ? '尚无样本' : '样本时段 · ' + displayTime(item.at))}>{(item.id === 'quality-stability' ? item.value?.split('（', 1)[0] : item.value) ?? '—'}</span>;
+        return <span aria-label="最新连接数">{item.values?.[item.history.length - 1] ?? '—'}</span>;
       },
     },
   ];
@@ -218,6 +210,7 @@ export function StatusOverview({ initial, pending, privateNode, hidden }: {
                     <Flex className="history-legend" gap={16} wrap>
                       {Object.values(states).map(state => <Badge key={state.label} color={state.color} text={state.label} />)}
                     </Flex>
+                    {data?.checks.some(item => item.id.startsWith('quality-')) && <span className="history-period" title="每 5 分钟通过代理测首包延迟（YouTube）和连接成功率（经代理访问 Cloudflare）；每小时下载样本最多 4 MB。">Mac 定时采样</span>}
                     {data && <span className="history-period">{displayTime(data.start)} – {displayTime(data.at)}</span>}
                   </div>
                   </>}
@@ -226,7 +219,7 @@ export function StatusOverview({ initial, pending, privateNode, hidden }: {
             </Card>
           </section>
 
-          {!!data?.events.length && (
+          {!!data?.events.some(event => event.id !== 'link') && (
             <section className="events-section" aria-labelledby="events-title">
               <h2 id="events-title">状态变化</h2>
               <Table
@@ -234,7 +227,7 @@ export function StatusOverview({ initial, pending, privateNode, hidden }: {
                 showHeader={false}
                 pagination={false}
                 rowKey={event => event.id + '-' + event.at}
-                dataSource={data.events}
+                dataSource={data.events.filter(event => event.id !== 'link')}
                 columns={[
                   { key: 'name', render: (_, event) => labels[event.id] },
                   { key: 'status', render: (_, event) => <Badge color={states[event.status].color} text={states[event.status].label} /> },

@@ -1,0 +1,5 @@
+CREATE TABLE IF NOT EXISTS rp_web_quality (
+  id INTEGER PRIMARY KEY CHECK(id = 1),
+  at INTEGER NOT NULL,
+  payload TEXT NOT NULL
+);

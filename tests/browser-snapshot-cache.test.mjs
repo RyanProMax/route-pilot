@@ -18,8 +18,8 @@ function setup(t) {
   return {store,calls:()=>calls};
 }
 test('reload immediately restores public data without waiting for network; requests revalidation',async t=>{
-  const {store,calls}=setup(t);const initial=await readInitialData();assert(initial.bundle);assert.equal(calls(),2);
-  const cached=await readInitialData();assert.equal(calls(),2);assert.equal(cached.completedAt,0);assert.deepEqual(cached.bundle,initial.bundle);
+  const {store,calls}=setup(t);const initial=await readInitialData();assert(initial.bundle);assert.equal(calls(),3);
+  const cached=await readInitialData();assert.equal(calls(),3);assert.equal(cached.completedAt,0);assert.deepEqual(cached.bundle,initial.bundle);
   assert([...store.keys()].every(key=>key.startsWith('routepilot:public:')));
   assert.equal(cachedStatus('other-node'),null);
 });
@@ -73,7 +73,7 @@ test('a 503 on the combined status endpoint recovers all three public ranges', a
     return range === 'all' ? new Response(null, {status:503}) : Response.json({instanceId:'tokyo', ...sample.windows[range]});
   });
   const result = await readStatus('tokyo');
-  assert.deepEqual(paths, ['all','24h','7d','30d'].map(key=>'/status/tokyo/'+key+'.json'));
+  assert.deepEqual(paths, ['/quality/tokyo.json', ...['all','24h','7d','30d'].map(key=>'/status/tokyo/'+key+'.json')]);
   assert.equal(result.windows['7d'].width, 8400);
   assert.deepEqual(cachedStatus('tokyo'),result);
 });

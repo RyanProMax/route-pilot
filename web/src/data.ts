@@ -1,5 +1,5 @@
 export type State = 'ok' | 'degraded' | 'down' | 'unknown';
-export type Key = 'heartbeat' | 'service' | 'egress' | 'edge4' | 'edge6' | 'link' | 'connections';
+export type Key = 'heartbeat' | 'service' | 'egress' | 'edge4' | 'edge6' | 'link' | 'connections' | 'quality-speed' | 'quality-delay' | 'quality-stability';
 export const ranges = ['24h', '7d', '30d'] as const;
 export type Range = typeof ranges[number];
 export type Instance = { id: string; name: string; country?: string };
@@ -54,6 +54,7 @@ function validInstances(entries: Instance[]) {
 
 export async function readStatus(instanceId: string, signal?: AbortSignal): Promise<StatusBundle> {
   const prefix = '/status/' + instanceId + '/';
+  const qualityRead = instanceId === 'tokyo' ? readQuality(signal) : Promise.resolve(null);
   const next: StatusBundle = await readJSON(prefix + 'all.json', signal, async fallbackSignal => {
     const entries = await Promise.all(ranges.map(async range => {
       const summary = await readJSON(prefix + range + '.json', fallbackSignal);
@@ -63,15 +64,46 @@ export async function readStatus(instanceId: string, signal?: AbortSignal): Prom
     return {instanceId, windows: Object.fromEntries(entries)};
   });
   if (!validStatus(next, instanceId)) throw Error('Invalid status');
+  const quality = await qualityRead;
+  if (quality) for (const range of ranges) {
+    const to = next.windows[range], from = quality?.windows?.[range];
+    if (!to.checks.some(item => item.id.startsWith('quality-'))) {
+      for (const id of ['quality-speed','quality-delay','quality-stability'] as const) {
+        const item = from?.checks.find(check => check?.id === id);
+        if (!item || !Array.isArray(item.history) || !Array.isArray(item.values)) continue;
+        const offset = from && from.width === to.width ? (to.start - from.start) / to.width : NaN;
+        const index = (i:number) => i + offset;
+        const aligned = !!item && Number.isInteger(offset) && Math.abs(offset)<72;
+        const history = Array.from({length:72}, (_,i) => aligned && to.start+i*to.width<=to.at ? item.history[index(i)] ?? 'unknown' : 'unknown');
+        const values = Array.from({length:72}, (_,i) => aligned && to.start+i*to.width<=to.at ? item.values?.[index(i)] ?? null : null);
+        const sample = aligned && item.at !== null && item.at <= to.at ? item : null;
+        to.checks.push({id, at:sample?.at??null,status:sample?.status??'unknown',value:sample?.value??null,latency:null,rate:null,history,values});
+      }
+    }
+  }
   const previous = cachedStatus(instanceId);
   if (previous && previous.windows['24h'].at > next.windows['24h'].at) return previous;
   if (!signal?.aborted) saveSnapshot('status:' + instanceId, next);
   return next;
 }
 
+async function readQuality(signal?: AbortSignal): Promise<Pick<StatusBundle,'windows'> | null> {
+  const cancel = new AbortController();
+  const abort = () => cancel.abort();
+  const timer = setTimeout(abort, 2200);
+  signal?.addEventListener('abort', abort, { once:true });
+  if (signal?.aborted) abort();
+  try {
+    const data = await readJSON('/quality/tokyo.json', cancel.signal);
+    if (!data?.windows || !ranges.every(r=>Array.isArray(data.windows[r]?.checks))) return null;
+    return data;
+  } catch { return null; }
+  finally { clearTimeout(timer); signal?.removeEventListener('abort', abort); }
+}
+
 const states = ['ok', 'degraded', 'down', 'unknown'];
 const widths: Record<Range, number> = { '24h': 1200, '7d': 8400, '30d': 36000 };
-const keys: Key[] = ['heartbeat', 'service', 'egress', 'edge4', 'edge6', 'link', 'connections'];
+const keys: Key[] = ['heartbeat', 'service', 'egress', 'edge4', 'edge6', 'link', 'connections', 'quality-speed', 'quality-delay', 'quality-stability'];
 const timestamp = (value: number) => Number.isFinite(value) && value >= 0 && value <= Date.now() / 1000 + 300;
 const nullableNumber = (value: number | null) => value === null || Number.isFinite(value);
 function validPing(counts?: PingCounts) {

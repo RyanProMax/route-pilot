@@ -1,7 +1,6 @@
 import {
   Alert,
   App as AntApp,
-  Badge,
   Button,
   ConfigProvider,
   Drawer,
@@ -38,7 +37,6 @@ import { Tabs, TabsList, TabsTrigger, TabsContent } from "./beui/tabs";
 import { SPRING_LAYOUT } from "./beui/ease";
 import { StatusOverview } from "./status";
 import type { InitialData } from "./data";
-import { measurementFresh } from "./freshness";
 import { pollVisible } from "./polling";
 import type { HostLoad } from "./load";
 import mark from "./assets/routepilot-mark.svg";
@@ -50,6 +48,7 @@ type Page = "overview" | "credentials" | "activity" | "cloudflare";
 const CloudflareUsage = lazy(() => import("./cloudflare-usage").then(m => ({default:m.CloudflareUsage})));
 type DeviceUsage = { id: string; label: string; client: string; uplink: number; downlink: number };
 type Credential = {
+  members?: Credential[];
   devices?: DeviceUsage[];
   usedDevices?: number;
   id: string;
@@ -474,10 +473,7 @@ function RoutePilotApp({ initial, startup, initialAuth, light, toggleTheme }: { 
       message.error("复制失败，请手动选择地址");
     }
   }
-  const fresh =
-      !!data && measurementFresh(data.reportedAt, data.at, data.freshFor),
-    controlFresh =
-      !!data?.controlSeen && data.at - data.controlSeen <= 150;
+  const controlFresh = !!data?.controlSeen && data.at - data.controlSeen <= 150;
   const jobFor = (id: string) => data?.jobs.find((j) => j.device_id === id);
   const pending = (id: string) =>
     ["queued", "running"].includes(jobFor(id)?.state ?? "");
@@ -497,76 +493,29 @@ function RoutePilotApp({ initial, startup, initialAuth, light, toggleTheme }: { 
       );
     if (row.revoked) return <Tag>已撤销</Tag>;
     if (row.download_revoked) return <Tag color="warning">订阅已停用</Tag>;
-    return (
-      <div className="credential-status">
-        <Tag color="success">有效</Tag>
-        <Badge
-          color={fresh && row.online ? "var(--rp-ok)" : "var(--rp-unknown)"}
-          text={fresh && row.online ? "在线" : row.online === null || !fresh ? "待更新" : "离线"}
-        />
-      </div>
-    );
+    return <Tag color="success">有效</Tag>;
   }
-  const rows = (data?.credentials ?? []).filter(
+  const originals = data?.credentials ?? [];
+  const ids = document.getElementById("root")?.dataset.credentialGroup?.split(",") ?? [];
+  const members = originals.filter(row => ids.includes(row.id) && !row.revoked && !row.download_revoked && !pending(row.id) && jobFor(row.id)?.state !== "failed");
+  const measured = members.filter(row => row.at != null);
+  const sum = (key: "uplink" | "downlink" | "gaps") => measured.reduce((total,row) => total + (row[key] ?? 0), 0);
+  const canGroup = ids.length === 2 && members.length === 2;
+  const grouped: Credential[] = canGroup ? [{
+    ...members[0], id:"group-ryan", label:"Ryan", has_subscription:false, members,
+    created:Math.min(...members.map(row=>row.created)), at:measured.length ? Math.max(...measured.map(row=>row.at!)) : null,
+    uplink:sum("uplink"),downlink:sum("downlink"),gaps:sum("gaps"),
+  }, ...originals.filter(row=>!members.includes(row))] : originals;
+  const rows = grouped.filter(
     (r) =>
-      (!search || r.label.toLowerCase().includes(search.toLowerCase())) &&
+      (!search || [r.label, ...(r.members ?? []).map(member=>member.label)].some(label=>label.toLowerCase().includes(search.toLowerCase()))) &&
       (filter === "all" ||
         (filter === "active" && !r.revoked) ||
         (filter === "revoked" && r.revoked)),
   );
-  const hasDevices = rows.some(row => Boolean(row.devices?.length));
-  const columns = [
-    {
-      title: "凭证",
-      key: "name",
-      render: (_: unknown, r: Credential) => (
-        <div className="credential-name">
-          <span className="credential-icon">
-            <KeyRound size={17} />
-          </span>
-          <div>
-            <strong>{r.label}</strong>
-            <small>
-              {r.usedDevices == null
-                ? (r.client === "clash" ? "Clash Verge" : "Shadowrocket")
-                : `本月 ${r.usedDevices} 台设备使用`}
-            </small>
-          </div>
-        </div>
-      ),
-    },
-    {
-      title: "状态",
-      key: "status",
-      width: 115,
-      render: (_: unknown, r: Credential) => status(r),
-    },
-    {
-      title: "本月用量",
-      key: "usage",
-      width: 160,
-      render: (_: unknown, r: Credential) => (
-        <Tooltip
-          title={
-            r.at
-              ? `上行 ${bytes(r.uplink)} · 下行 ${bytes(r.downlink)}${r.gaps ? " · 重启前存在未采样区间" : ""}`
-              : undefined
-          }
-        >
-          <span className="number">
-            {r.at ? bytes((r.uplink ?? 0) + (r.downlink ?? 0)) : "—"}
-            {r.gaps ? " *" : ""}
-          </span>
-        </Tooltip>
-      ),
-    },
-    { title: "创建时间", dataIndex: "created", width: 150, render: time },
-    {
-      title: "",
-      key: "action",
-      width: 150,
-      render: (_: unknown, r: Credential) => (
-        <Flex gap={4} justify="flex-end" onClick={(e) => e.stopPropagation()}>
+  const hasDevices = rows.some(row => Boolean(row.members?.length || row.devices?.length));
+  function credentialActions(r:Credential) {
+    return (<Flex gap={4} justify="flex-end" onClick={(e) => e.stopPropagation()}>
           <Button
             type="text"
             size="small"
@@ -604,10 +553,78 @@ function RoutePilotApp({ initial, startup, initialAuth, light, toggleTheme }: { 
               icon={<Ellipsis size={18} />}
             />
           </Dropdown>
-        </Flex>
+        </Flex>);
+  }
+  const columns = [
+    {
+      title: "凭证",
+      key: "name",
+      render: (_: unknown, r: Credential) => (
+        <div className="credential-name">
+          <span className="credential-icon">
+            <KeyRound size={17} />
+          </span>
+          <div>
+            <strong>{r.label}</strong>
+            <small>
+              {r.members ? r.members.length + " 个原凭证" : r.usedDevices == null
+                ? (r.client === "clash" ? "Clash Verge" : "Shadowrocket")
+                : `本月 ${r.usedDevices} 台设备使用`}
+            </small>
+          </div>
+        </div>
       ),
     },
+    {
+      title: "状态",
+      key: "status",
+      width: 115,
+      render: (_: unknown, r: Credential) => status(r),
+    },
+    {
+      title: "本月用量",
+      key: "usage",
+      width: 160,
+      render: (_: unknown, r: Credential) => (
+        <Tooltip
+          title={
+            r.at
+              ? `上行 ${bytes(r.uplink)} · 下行 ${bytes(r.downlink)}${r.gaps ? " · 重启前存在未采样区间" : ""}`
+              : undefined
+          }
+        >
+          <span className="number">
+            {r.at ? bytes((r.uplink ?? 0) + (r.downlink ?? 0)) : "—"}
+            {r.gaps ? " *" : ""}
+          </span>
+        </Tooltip>
+      ),
+    },
+    { title: "创建时间", dataIndex: "created", width: 150, render: time },
+    {
+      title: "",
+      key: "action",
+      width: 150,
+      render: (_: unknown, r: Credential) => r.members ? null : credentialActions(r),
+    },
   ];
+  const subscriptionField = (key:string, name:string, url:string) => (
+    <section key={key}>
+      <h4>{name}</h4>
+      <div className="subscription-address">
+        <Input.TextArea value={url} readOnly autoSize={{minRows:2,maxRows:3}} aria-label={name + "订阅地址"} />
+        <Tooltip title={copyKey === key ? "已复制" : "复制地址"}>
+          <Button type="text" icon={copyKey === key ? <Check size={15}/> : <Copy size={15}/>}
+            onClick={() => void copy(key,url)} aria-label={"复制" + name + "地址"} />
+        </Tooltip>
+      </div>
+    </section>
+  );
+  function fullShadowrocketURL(legacy:string) {
+    const url = new URL(legacy);
+    url.pathname=url.pathname.replace(/^\/sub\/([A-Za-z0-9_-]{43})\/shadowrocket\.txt$/, "/profile/$1/shadowrocket.conf");
+    return url.toString();
+  }
   const isAdmin = auth === true;
   const checkingSession = auth === null;
   const activePage = isAdmin || checkingSession ? page : "overview";
@@ -717,12 +734,17 @@ function RoutePilotApp({ initial, startup, initialAuth, light, toggleTheme }: { 
                     rowKey="id"
                     columns={columns}
                     dataSource={rows}
-                    rowClassName={(row) => row.devices?.length ? "credential-expandable-row" : ""}
+                    rowClassName={(row) => (row.members?.length || row.devices?.length) ? "credential-expandable-row" : ""}
                     expandable={hasDevices ? {
                       expandRowByClick: true,
-                      rowExpandable: row => Boolean(row.devices?.length),
+                      rowExpandable: row => Boolean(row.members?.length || row.devices?.length),
                       expandedRowRender: row => <div className="device-usage-details">
-                        <div className="device-usage-grid device-usage-head"><span>设备</span><span>上行</span><span>下行</span><span>本月合计</span></div>
+                        <div className="device-usage-grid device-usage-head"><span>{row.members ? "原凭证" : "设备"}</span><span>上行</span><span>下行</span><span>本月合计</span></div>
+                        {row.members?.map(member => <div className="device-usage-grid" key={member.id}>
+                          <span><strong>{member.label}</strong><small>{member.client === "clash" ? "Clash Verge" : "Shadowrocket"}</small>{credentialActions(member)}</span>
+                          <span>{member.at ? bytes(member.uplink) : "—"}</span><span>{member.at ? bytes(member.downlink) : "—"}</span>
+                          <span title={member.gaps ? "重启前存在未采样区间" : undefined}>{member.at ? bytes((member.uplink ?? 0) + (member.downlink ?? 0)) : "—"}{member.gaps ? " *" : ""}</span>
+                        </div>)}
                         {row.devices?.map(device => <div className="device-usage-grid" key={device.id}>
                           <span><strong>{device.label}</strong><small>{device.client === "clash" ? "Clash Verge" : "Shadowrocket"}</small></span>
                           <span>{bytes(device.uplink)}</span><span>{bytes(device.downlink)}</span><span>{bytes(device.uplink + device.downlink)}</span>
@@ -917,38 +939,13 @@ function RoutePilotApp({ initial, startup, initialAuth, light, toggleTheme }: { 
               <Skeleton active />
             ) : (
               <div className="subscription-links">
-                {[
-                  ["clash.yaml", "Clash Verge", "远程配置"],
-                  ["shadowrocket.txt", "Shadowrocket", "节点订阅"],
-                  ["rules.conf", "Shadowrocket 分流", "配置文件"],
-                ].map(([key, name, hint]) => (
-                  <section key={key}>
-                    <Flex justify="space-between" align="center">
-                      <div>
-                        <h4>{name}</h4>
-                        <small>{hint}</small>
-                      </div>
-                      <Button
-                        icon={
-                          copyKey === key ? (
-                            <Check size={15} />
-                          ) : (
-                            <Copy size={15} />
-                          )
-                        }
-                        onClick={() => void copy(key, access.urls![key])}
-                      >
-                        {copyKey === key ? "已复制" : "复制"}
-                      </Button>
-                    </Flex>
-                    <Input.TextArea
-                      value={access.urls![key]}
-                      readOnly
-                      autoSize={{ minRows: 2, maxRows: 3 }}
-                      aria-label={name + "订阅地址"}
-                    />
-                  </section>
-                ))}
+                {subscriptionField("clash.yaml", "Clash Verge", access.urls["clash.yaml"])}
+                {subscriptionField("shadowrocket.conf", "Shadowrocket", fullShadowrocketURL(access.urls["shadowrocket.txt"]))}
+                <details className="subscription-compat">
+                  <summary>兼容链接</summary>
+                  {subscriptionField("shadowrocket.txt", "Shadowrocket 节点订阅", access.urls["shadowrocket.txt"])}
+                  {subscriptionField("rules.conf", "Shadowrocket 分流规则", access.urls["rules.conf"])}
+                </details>
               </div>
             )}
             <Alert

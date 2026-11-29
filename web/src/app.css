@@ -51,11 +51,11 @@
 .drawer-description { font-size: 14px; color: var(--rp-muted); line-height: 1.8; margin: 0 0 24px; }
 .access-heading { margin-bottom: 24px; }
 .access-heading h3 { font-size: 16px; margin: 0 0 6px; }
-.access-heading p, .subscription-links small { color: var(--rp-muted); }
+.access-heading p, .subscription-compat summary { color: var(--rp-muted); }
 .access-heading p { font-size: 14px; margin: 0; }
 .subscription-links > section { padding: 16px; border: 1px solid var(--rp-line); border-radius: 16px; margin-bottom: 12px; }
 .subscription-links h4 { font-size: 14px; font-weight: 450; margin: 0 0 4px; }
-.subscription-links textarea.ant-input { margin-top: 12px; font: 12px/1.6 ui-monospace, monospace; background: var(--rp-selected); resize: none; }
+.subscription-links textarea.ant-input { padding-inline-end: 46px; font: 12px/1.6 ui-monospace, monospace; background: var(--rp-selected); resize: none; }
 .ant-drawer-content-wrapper { max-width: 100vw; }
 .login-launcher {
   position: relative; display: flex; flex-direction: row-reverse; align-items: center;
@@ -99,8 +99,6 @@
   .table-toolbar input, .table-toolbar .ant-select { font-size: 16px; }
 }
 
-.credential-status { display: grid; justify-items: start; gap: 3px; }
-.credential-status .ant-tag { margin-inline-end: 0; }
 .credentials-panel .credential-expandable-row { cursor: pointer; }
 .device-usage-details { margin: 0 18px 4px; padding: 2px 12px; border-inline-start: 1px solid var(--rp-line); }
 .device-usage-grid { display: grid; grid-template-columns: minmax(160px, 1fr) repeat(3, minmax(90px, 112px)); align-items: center; gap: 14px; padding: 10px 0; font-variant-numeric: tabular-nums; }
@@ -109,3 +107,8 @@
 .device-usage-head, .device-usage-grid small { color: var(--rp-muted); font-size: 12px; }
 .device-usage-grid small { display: block; }
 .device-usage-grid strong { font-weight: 500; }
+.subscription-address { position: relative; margin-top: 8px; }
+.subscription-address > .ant-btn { position: absolute; inset-inline-end: 5px; top: 50%; transform: translateY(-50%); }
+.subscription-compat { margin: 6px 0 14px; }
+.subscription-compat summary { cursor:pointer; margin-bottom: 8px; }
+.subscription-compat > section { margin-bottom: 8px; }
