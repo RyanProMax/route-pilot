@@ -47,3 +47,11 @@ test('profile uses existing bearer validation; neither invalid nor revoked downl
  const bad=await shadowrocketProfile(new Request(base),env);
  a.equal(bad.status,404); a.equal(await bad.text(),'');
 });
+
+test('profile preserves the pinned QUIC option alongside VLESS',()=>{
+ const pin='6'.repeat(64);
+ const profile=composeShadowrocket(btoa(`hysteria2://example-auth@[2001:db8::2]:443?sni=proxy.example&pinSHA256=${pin}\n`+uri),rules);
+ a.match(profile,/hysteria2,\[2001:db8::2\]:?[,]443,auth=example-auth/);
+ a.match(profile,new RegExp('pinSHA256='+pin));
+ a.match(profile,/RoutePilot-2=vless/);
+});

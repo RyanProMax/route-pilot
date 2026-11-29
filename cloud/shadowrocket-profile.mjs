@@ -3,6 +3,14 @@ const headers={'Cache-Control':'private, no-store','Referrer-Policy':'no-referre
 const safeHost=/^(?:[a-z0-9.-]{1,253}|\[[a-f0-9:]{2,45}\])$/i;
 function proxyLine(value, index) {
   const uri=new URL(value), p=uri.searchParams, id=uri.username;
+  if (['hysteria2:', 'hy2:'].includes(uri.protocol)) {
+    const peer=p.get('sni'), pin=(p.get('pinSHA256')??'').replace(/:/g,'');
+    if (uri.password || !/^[a-z0-9_-]{1,128}$/i.test(id) || !safeHost.test(uri.hostname) ||
+        !/^\d{1,5}$/.test(uri.port) || Number(uri.port)<1 || Number(uri.port)>65535 ||
+        !/^[a-z0-9.-]{1,253}$/i.test(peer??'') || !/^[a-f0-9]{64}$/i.test(pin) ||
+        [...p.keys()].some(k=>!['sni','pinSHA256'].includes(k))) throw Error('Unsupported QUIC node');
+    return [`RoutePilot-${index+1}=hysteria2`,uri.hostname,uri.port,`auth=${id}`,'udp=1',`peer=${peer}`,'alpn=h3',`pinSHA256=${pin}`].join(',');
+  }
   if(uri.protocol!=='vless:' || uri.password || !/^[a-f0-9-]{36}$/i.test(id) ||
     !safeHost.test(uri.hostname) || !/^\d{1,5}$/.test(uri.port) || Number(uri.port)<1 || Number(uri.port)>65535 ||
     !['tcp','raw'].includes(p.get('type')??'tcp') || !['none',null].includes(p.get('encryption')) ||
