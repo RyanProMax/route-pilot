@@ -48,7 +48,10 @@ import "./app.css";
 
 type Page = "overview" | "credentials" | "activity" | "cloudflare";
 const CloudflareUsage = lazy(() => import("./cloudflare-usage").then(m => ({default:m.CloudflareUsage})));
+type DeviceUsage = { id: string; label: string; client: string; uplink: number; downlink: number };
 type Credential = {
+  devices?: DeviceUsage[];
+  usedDevices?: number;
   id: string;
   label: string;
   client: string;
@@ -495,16 +498,13 @@ function RoutePilotApp({ initial, startup, initialAuth, light, toggleTheme }: { 
     if (row.revoked) return <Tag>已撤销</Tag>;
     if (row.download_revoked) return <Tag color="warning">订阅已停用</Tag>;
     return (
-      <Badge
-        color={fresh && row.online ? "var(--rp-ok)" : "var(--rp-unknown)"}
-        text={
-          fresh && row.online
-            ? "在线"
-            : row.online === null || !fresh
-              ? "待更新"
-              : "离线"
-        }
-      />
+      <div className="credential-status">
+        <Tag color="success">有效</Tag>
+        <Badge
+          color={fresh && row.online ? "var(--rp-ok)" : "var(--rp-unknown)"}
+          text={fresh && row.online ? "在线" : row.online === null || !fresh ? "待更新" : "离线"}
+        />
+      </div>
     );
   }
   const rows = (data?.credentials ?? []).filter(
@@ -514,6 +514,7 @@ function RoutePilotApp({ initial, startup, initialAuth, light, toggleTheme }: { 
         (filter === "active" && !r.revoked) ||
         (filter === "revoked" && r.revoked)),
   );
+  const hasDevices = rows.some(row => Boolean(row.devices?.length));
   const columns = [
     {
       title: "凭证",
@@ -526,7 +527,9 @@ function RoutePilotApp({ initial, startup, initialAuth, light, toggleTheme }: { 
           <div>
             <strong>{r.label}</strong>
             <small>
-              {r.client === "clash" ? "Clash Verge" : "Shadowrocket"}
+              {r.usedDevices == null
+                ? (r.client === "clash" ? "Clash Verge" : "Shadowrocket")
+                : `本月 ${r.usedDevices} 台设备使用`}
             </small>
           </div>
         </div>
@@ -563,7 +566,7 @@ function RoutePilotApp({ initial, startup, initialAuth, light, toggleTheme }: { 
       key: "action",
       width: 150,
       render: (_: unknown, r: Credential) => (
-        <Flex gap={4} justify="flex-end">
+        <Flex gap={4} justify="flex-end" onClick={(e) => e.stopPropagation()}>
           <Button
             type="text"
             size="small"
@@ -714,6 +717,18 @@ function RoutePilotApp({ initial, startup, initialAuth, light, toggleTheme }: { 
                     rowKey="id"
                     columns={columns}
                     dataSource={rows}
+                    rowClassName={(row) => row.devices?.length ? "credential-expandable-row" : ""}
+                    expandable={hasDevices ? {
+                      expandRowByClick: true,
+                      rowExpandable: row => Boolean(row.devices?.length),
+                      expandedRowRender: row => <div className="device-usage-details">
+                        <div className="device-usage-grid device-usage-head"><span>设备</span><span>上行</span><span>下行</span><span>本月合计</span></div>
+                        {row.devices?.map(device => <div className="device-usage-grid" key={device.id}>
+                          <span><strong>{device.label}</strong><small>{device.client === "clash" ? "Clash Verge" : "Shadowrocket"}</small></span>
+                          <span>{bytes(device.uplink)}</span><span>{bytes(device.downlink)}</span><span>{bytes(device.uplink + device.downlink)}</span>
+                        </div>)}
+                      </div>,
+                    } : undefined}
                     scroll={{ x: 780 }}
                     pagination={{
                       pageSize: 10,

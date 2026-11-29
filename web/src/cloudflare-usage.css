@@ -66,3 +66,20 @@ button.usage-summary:hover .usage-chevron { color: var(--rp-ink); }
   .usage-project-name { grid-column: span 2; padding-left: 8px; }
   .usage-breakdown { margin-bottom: 18px; }
 }
+
+.usage-account { display:flex; align-items:center; gap:12px; margin:0 0 16px; font-size:13px; }
+.usage-account select { font:inherit; color:inherit; color-scheme:light dark; background:transparent; border:1px solid currentColor; border-radius:6px; padding:6px 10px; }
+
+.usage-group { border-top: 1px solid var(--rp-line); }
+.usage-group-heading { display: flex; align-items: center; gap: 10px; padding: 12px 24px 5px; }
+.usage-group-heading h3 { font-size: 14px; font-weight: 550; margin: 0; }
+.usage-group-heading .usage-icon { width: 28px; height: 28px; }
+.usage-group .usage-detail { border-top: 0; }
+.usage-group .usage-summary { min-height: 52px; }
+.usage-metric-name { padding-left: 38px; font-size: 13px; }
+.usage-group .usage-project-name { padding-left: 58px; }
+@media (max-width: 680px) {
+  .usage-group-heading { padding-inline: 12px; }
+  .usage-metric-name { padding-left: 10px; }
+  .usage-group .usage-project-name { padding-left: 16px; }
+}

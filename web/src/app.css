@@ -98,3 +98,14 @@
   .table-toolbar > .ant-input-affix-wrapper { width: 100%; }
   .table-toolbar input, .table-toolbar .ant-select { font-size: 16px; }
 }
+
+.credential-status { display: grid; justify-items: start; gap: 3px; }
+.credential-status .ant-tag { margin-inline-end: 0; }
+.credentials-panel .credential-expandable-row { cursor: pointer; }
+.device-usage-details { margin: 0 18px 4px; padding: 2px 12px; border-inline-start: 1px solid var(--rp-line); }
+.device-usage-grid { display: grid; grid-template-columns: minmax(160px, 1fr) repeat(3, minmax(90px, 112px)); align-items: center; gap: 14px; padding: 10px 0; font-variant-numeric: tabular-nums; }
+.device-usage-grid + .device-usage-grid { border-top: 1px solid var(--rp-line); }
+.device-usage-grid > span:not(:first-child) { text-align: right; }
+.device-usage-head, .device-usage-grid small { color: var(--rp-muted); font-size: 12px; }
+.device-usage-grid small { display: block; }
+.device-usage-grid strong { font-weight: 500; }
