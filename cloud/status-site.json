@@ -1,7 +1,12 @@
 {
   "name": "routepilot-web",
   "main": "web-shell.mjs",
-  "services": [{"binding": "ROUTEPILOT_SERVER", "service": "routepilot-server"}],
+  "services": [
+    {
+      "binding": "ROUTEPILOT_SERVER",
+      "service": "routepilot-server"
+    }
+  ],
   "compatibility_date": "2026-07-01",
   "workers_dev": false,
   "preview_urls": false,
@@ -9,7 +14,13 @@
   "assets": {
     "directory": "../web/dist-status",
     "binding": "ASSETS",
-    "run_worker_first": ["/", "/index.html"],
+    "run_worker_first": [
+      "/",
+      "/index.html",
+      "/quality/tokyo.json",
+      "/profile/*"
+    ],
     "not_found_handling": "404-page"
-  }
+  },
+  "keep_vars": true
 }

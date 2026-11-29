@@ -10,10 +10,13 @@ SIZE = 4_000_000
 
 def open_db(path):
     db = sqlite3.connect(path, timeout=5)
-    db.execute('CREATE TABLE IF NOT EXISTS samples (slot INTEGER PRIMARY KEY, verified INTEGER NOT NULL, speed REAL, latency REAL, ok INTEGER, yt INTEGER)')
+    db.execute('CREATE TABLE IF NOT EXISTS samples (slot INTEGER PRIMARY KEY, verified INTEGER NOT NULL, speed REAL, https_ok INTEGER, youtube_ttfb REAL, speed_attempted INTEGER NOT NULL DEFAULT 0)')
     columns = {x[1] for x in db.execute('PRAGMA table_info(samples)')}
     if 'https_ok' not in columns: db.execute('ALTER TABLE samples ADD COLUMN https_ok INTEGER')
     if 'youtube_ttfb' not in columns: db.execute('ALTER TABLE samples ADD COLUMN youtube_ttfb REAL')
+    if 'speed_attempted' not in columns: db.execute('ALTER TABLE samples ADD COLUMN speed_attempted INTEGER NOT NULL DEFAULT 0')
+    for deprecated in ('latency','ok','yt'):
+        if deprecated in columns: db.execute('ALTER TABLE samples DROP COLUMN '+deprecated)
     return db
 
 def fetch(url, cap, keep=False):
@@ -35,11 +38,12 @@ def collect(path, probe_config):
     cfg = json.loads(probe_config.read_text())
     with open_db(path) as db:
         if db.execute('SELECT 1 FROM samples WHERE slot=?',(slot,)).fetchone(): return
-        prior_speed = db.execute('SELECT 1 FROM samples WHERE slot>=? AND verified=1 LIMIT 1',(hour,)).fetchone()
+        prior_speed = db.execute('SELECT 1 FROM samples WHERE slot>=? AND speed IS NOT NULL LIMIT 1',(hour,)).fetchone()
         trace=fetch(TRACE,4096,True)
         ip=next((l[3:] for l in trace[3].splitlines() if l.startswith('ip=')),'') if trace else ''
         verified=bool(ip and ip in (cfg.get('ipv4'),cfg.get('ipv6')))
         speed=latency=ok=None
+        attempted=False
         # Count an attempted outage even if trace could not verify the exit.
         # A mismatched/unknown route with a success is not Tokyo evidence.
         if verified or not trace:
@@ -50,9 +54,10 @@ def collect(path, probe_config):
             latency=round(statistics.median(x[0]*1000 for x in yt),1) if yt else None
             # Re-attempt absent hourly speed only in the first two slots of an hour.
             if not prior_speed and (slot-hour < 600 or not db.execute('SELECT 1 FROM samples WHERE verified=1 LIMIT 1').fetchone()):
+                attempted=True
                 result=fetch(BASE+'/__down?bytes='+str(SIZE),SIZE)
                 if result and result[2]==SIZE: speed=round(SIZE*8/result[1]/1_000_000,2)
-        db.execute('INSERT OR IGNORE INTO samples (slot,verified,speed,youtube_ttfb,https_ok) VALUES(?,?,?,?,?)',(slot,int(verified),speed,latency,ok))
+        db.execute('INSERT OR IGNORE INTO samples (slot,verified,speed,youtube_ttfb,https_ok,speed_attempted) VALUES(?,?,?,?,?,?)',(slot,int(verified),speed,latency,ok,int(attempted)))
         db.execute('DELETE FROM samples WHERE slot<?',(now-32*86400,))
     print(json.dumps({'slot':slot,'route_verified':verified,'speed':speed,'youtube_ttfb_ms':latency,'successes':ok,'attempts':2 if ok is not None else 0}))
 
@@ -74,17 +79,30 @@ def extend(bundle, db_path):
     with sqlite3.connect(f'file:{db_path}?mode=ro', uri=True, timeout=3) as db:
         for totals in bundle['windows'].values():
             start,width,at=totals['start'],totals['width'],totals['at']
-            rows=db.execute('SELECT slot,verified,speed,youtube_ttfb,https_ok FROM samples WHERE slot>=? AND slot<=? ORDER BY slot',(start,at)).fetchall()
+            columns={r[1] for r in db.execute('PRAGMA table_info(samples)')}
+            attempted='speed_attempted' if 'speed_attempted' in columns else '0'
+            rows=db.execute('SELECT slot,verified,speed,youtube_ttfb,https_ok,'+attempted+' FROM samples WHERE slot>=? AND slot<=? ORDER BY slot',(start,at)).fetchall()
+            prior=db.execute('SELECT slot,speed FROM samples WHERE slot<? AND slot>=? AND (speed IS NOT NULL OR '+attempted+'=1) ORDER BY slot DESC LIMIT 1',(start,start-3900)).fetchone()
             bins=[[] for _ in range(72)]
             for row in rows:
                 index=(row[0]-start)//width
                 if 0<=index<72: bins[index].append(row)
             for kind in ('speed','delay','stability'):
                 values=[metric(kind,b) for b in bins]
-                latest=next(((i,status,value) for i,(status,value) in reversed(list(enumerate(values))) if value is not None),None)
+                actual=values.copy()
+                if kind=='speed' and width<3600:
+                    previous=prior if prior and prior[1] is not None else None
+                    for i, entries in enumerate(bins):
+                        tested=[row for row in entries if row[2] is not None or row[5]]
+                        if tested:
+                            last=tested[-1]
+                            previous=(last[0],last[2]) if last[2] is not None else None
+                        elif previous and any(row[1] for row in entries) and entries[-1][0]-previous[0]<=3900:
+                            values[i]=('ok',f'{previous[1]:.1f} Mbps|{previous[0]}')
+                latest=next(((i,status,value) for i,(status,value) in reversed(list(enumerate(actual))) if value is not None and (kind!='speed' or 'Mbps' in value)),None)
                 totals['checks'].append({'id':'quality-'+kind,
                     'status': latest[1] if latest else 'unknown',
-                    'at': bins[latest[0]][-1][0] if latest else None,
+                    'at': next(row[0] for row in reversed(bins[latest[0]]) if kind!='speed' or row[2] is not None) if latest else None,
                     'latency':None,'rate':None,'value':latest[2] if latest else None,
                     'history':[x[0] for x in values],'values':[x[1] for x in values]})
     return bundle

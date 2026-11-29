@@ -51,7 +51,7 @@
 .drawer-description { font-size: 14px; color: var(--rp-muted); line-height: 1.8; margin: 0 0 24px; }
 .access-heading { margin-bottom: 24px; }
 .access-heading h3 { font-size: 16px; margin: 0 0 6px; }
-.access-heading p, .subscription-compat summary { color: var(--rp-muted); }
+.access-heading p { color: var(--rp-muted); }
 .access-heading p { font-size: 14px; margin: 0; }
 .subscription-links > section { padding: 16px; border: 1px solid var(--rp-line); border-radius: 16px; margin-bottom: 12px; }
 .subscription-links h4 { font-size: 14px; font-weight: 450; margin: 0 0 4px; }
@@ -109,6 +109,3 @@
 .device-usage-grid strong { font-weight: 500; }
 .subscription-address { position: relative; margin-top: 8px; }
 .subscription-address > .ant-btn { position: absolute; inset-inline-end: 5px; top: 50%; transform: translateY(-50%); }
-.subscription-compat { margin: 6px 0 14px; }
-.subscription-compat summary { cursor:pointer; margin-bottom: 8px; }
-.subscription-compat > section { margin-bottom: 8px; }

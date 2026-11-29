@@ -19,7 +19,13 @@ function valid(payload, now) {
         (m.at===null || Number.isSafeInteger(m.at) && m.at>=w.start && m.at<=w.at) &&
         m.latency===null && m.rate===null && (m.value===null || typeof m.value==='string' && metrics[m.id].test(m.value)) &&
         m.history?.length===72 && Array.isArray(m.history) && m.history.every(x=>states.has(x)) &&
-        m.values?.length===72 && Array.isArray(m.values) && m.values.every(x=>x===null || typeof x==='string' && metrics[m.id].test(x)));
+        m.values?.length===72 && Array.isArray(m.values) && m.values.every((x,i)=>{
+          if (x===null || typeof x==='string' && metrics[m.id].test(x)) return true;
+          if (m.id!=='quality-speed' || typeof x!=='string') return false;
+          const carry=/^\d{1,4}\.\d Mbps\|(\d{10})$/.exec(x);
+          const age=w.start+i*w.width-Number(carry?.[1]);
+          return !!carry && age>0 && age<=3900;
+        }));
   });
 }
 async function limitedJSON(request) {

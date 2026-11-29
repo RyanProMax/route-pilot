@@ -941,11 +941,6 @@ function RoutePilotApp({ initial, startup, initialAuth, light, toggleTheme }: { 
               <div className="subscription-links">
                 {subscriptionField("clash.yaml", "Clash Verge", access.urls["clash.yaml"])}
                 {subscriptionField("shadowrocket.conf", "Shadowrocket", fullShadowrocketURL(access.urls["shadowrocket.txt"]))}
-                <details className="subscription-compat">
-                  <summary>兼容链接</summary>
-                  {subscriptionField("shadowrocket.txt", "Shadowrocket 节点订阅", access.urls["shadowrocket.txt"])}
-                  {subscriptionField("rules.conf", "Shadowrocket 分流规则", access.urls["rules.conf"])}
-                </details>
               </div>
             )}
             <Alert

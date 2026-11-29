@@ -59,4 +59,5 @@ def cloud_configs(c):
         worker['vars']['AGGREGATE_START'] = str(c['aggregate_start'])
     site.update(name=c.get('web_worker','routepilot-web'),account_id=c['account_id'],routes=[{'pattern':host+'/*','zone_name':zone}])
     site['services'][0]['service'] = worker['name']
+    site['d1_databases'] = [{'binding':'QUALITY_DB','database_name':c['database']['name'],'database_id':c['database']['id']}]
     return worker, site
