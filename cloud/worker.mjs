@@ -1,12 +1,10 @@
-import { normalizeWindows, aggregateStatements, lastWindow, validateWindowSequence, latestAggregate, invalidateAggregateCache } from './aggregate.mjs';
-import { ingestMacProbe } from './mac-probe.mjs';
+import { normalizeWindows, aggregateStatements, lastWindow, validateWindowSequence, invalidateAggregateCache } from './aggregate.mjs';
 import { readStatus } from "./status-cache.mjs";
 import { privateAPI, usageStatements } from "./private-api.mjs";
 import { refreshCloudflareUsage, usageCron } from "./cloudflare-usage.mjs";
 
 
 const clock = () => Math.floor(Date.now() / 1000);
-const staleAfter = 150;
 
 function response(body, status = 200, headers = {}) {
   return Response.json(body, {status, headers: {"Cache-Control":"private, no-store", "X-Content-Type-Options":"nosniff", ...headers}});
@@ -15,10 +13,6 @@ async function authorized(value, digest) {
   if (!value || !digest || value.length > 200) return false;
   const hashed = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(value));
   return Array.from(new Uint8Array(hashed), x => x.toString(16).padStart(2, "0")).join("") === digest;
-}
-function sample(env, id, ts, status, message, latency = null) {
-  return env.DB.prepare("INSERT INTO samples(check_id,minute,ts,status,message,latency) VALUES(?,?,?,?,?,?) ON CONFLICT DO NOTHING")
-    .bind(id, Math.floor(ts/60), ts, status, message, latency);
 }
 function normalizeReport(input, now) {
   if (input?.schema !== 1 || !Number.isSafeInteger(input.ts) || Math.abs(now-input.ts)>120) throw Error("timestamp");
@@ -85,9 +79,7 @@ async function ingest(request,env) {
         if(w.last!==null){
           if(!Number.isSafeInteger(w.last.ts)||w.last.ts<w.start||w.last.ts>=w.start+1200)throw Error('last');
           const report=normalizeReport(w.last,w.last.ts);
-          const good=report.metrics.proxy_service==='active'&&report.metrics.security.public_tcp_ports.includes(Number(env.PORT));
-          w.last={ts:report.ts,metrics:report.metrics,checks:[{id:'heartbeat',status:'ok',latency:null},{id:'xray',status:good?'ok':'down',latency:null}]};
-
+          w.last={ts:report.ts,metrics:report.metrics};
         }
       }
       await validateWindowSequence(env.DB,'vps',windows,now);
@@ -95,8 +87,6 @@ async function ingest(request,env) {
     const prior=await lastWindow(env.DB,'vps');
     const fresh=windows.filter(w=>prior===null||w.start>prior);
     if(fresh.length){
-      const actual=request.headers.get('cf-connecting-ip')||'';
-      fresh.at(-1).observedEgress={ts:now,status:!actual?'unknown':actual===env.IPV4?'ok':'down'};
       // Usage is cumulative accounting, not minute history. Persist only the latest actual snapshot.
       await env.DB.batch([...aggregateStatements(env.DB,'vps',fresh),...aggregateUsage]);
       invalidateAggregateCache(env.DB,'vps');
@@ -109,50 +99,17 @@ async function ingest(request,env) {
   const {ts,metrics}=report;
   let usage;
   try {usage=usageStatements(env.DB,report.usage,ts);} catch {return response({error:"Invalid usage"},400);}
-  const actual=request.headers.get("cf-connecting-ip") || "";
-  const serviceOK=metrics.proxy_service==="active" && metrics.security.public_tcp_ports.includes(Number(env.PORT));
   await env.DB.batch([
     ...usage,
-    env.DB.prepare("INSERT INTO reports(minute,ts,metrics,egress) VALUES(?,?,?,?) ON CONFLICT DO NOTHING")
-      .bind(Math.floor(ts/60),ts,JSON.stringify(metrics),actual),
-    sample(env,"heartbeat",ts,"ok","已收到 VPS 自检"),
-    sample(env,"xray",ts,serviceOK?"ok":"down",serviceOK?"Xray 正在运行并监听业务端口":"服务或本机监听异常"),
-    sample(env,"egress",ts,!actual?"unknown":actual===env.IPV4?"ok":"down","上报源地址 "+(actual||"未知"))
+    env.DB.prepare("INSERT INTO reports(minute,ts,metrics,egress) VALUES(?,?,?,'') ON CONFLICT DO NOTHING")
+      .bind(Math.floor(ts/60),ts,JSON.stringify(metrics))
   ]);
   return response({accepted:true});
-}
-async function probe(env,id,address,time) {
-  const { connect } = await import('cloudflare:sockets');
-  let socket,timer;
-  const before=Date.now();
-  try {
-    // The CONNECT authority needs brackets around an IPv6 literal.
-    const hostname = address.includes(":") ? "[" + address + "]" : address;
-    socket=connect({hostname,port:Number(env.PORT)});
-    socket.closed.catch(()=>{});
-    await Promise.race([socket.opened,new Promise((_,reject)=>{timer=setTimeout(()=>reject(Error("timeout")),6000);})]);
-    return sample(env,id,time,"ok","Cloudflare 已建立 TCP 连接",Date.now()-before);
-  } catch {
-    return sample(env,id,time,"down","Cloudflare TCP 连接失败或超时");
-  } finally {
-    clearTimeout(timer);
-    if(socket) socket.close().catch(()=>{});
-  }
-}
-async function observe(env,now) {
-  if(Number(env.AGGREGATE_START)>0&&now>=Number(env.AGGREGATE_START))return;
-  const last=await env.DB.prepare("SELECT ts FROM reports ORDER BY minute DESC LIMIT 1").first();
-  const aggregate=await latestAggregate(env.DB,'vps');
-  // Aggregated sources expire at read time. Never fabricate minute samples while offline.
-  if(aggregate && (!last || aggregate.start>=last.ts))return;
-  const statements=await Promise.all([probe(env,"edge4",env.IPV4,now),env.IPV6 ? probe(env,"edge6",env.IPV6,now) : sample(env,"edge6",now,"unknown","未配置 IPv6 入口")]);
-  if (last && now-last.ts>staleAfter) statements.push(sample(env,"heartbeat",now-60,"unknown","超过 150 秒未收到 VPS 自检"));
-  await env.DB.batch(statements);
 }
 async function prune(env,now) {
   const cutoff=now-31*86400;
   await env.DB.prepare("DELETE FROM aggregate_windows WHERE start+1200<?").bind(cutoff).run();
-  await env.DB.batch(["DELETE FROM samples WHERE ts<?","DELETE FROM reports WHERE minute<?","DELETE FROM events WHERE ts<?","DELETE FROM buckets WHERE bucket+width<?","DELETE FROM connection_buckets WHERE bucket+width<?","DELETE FROM link_packet_buckets WHERE bucket+width<?","DELETE FROM link_ipv6_packet_buckets WHERE bucket+width<?"].map((sql,i)=>env.DB.prepare(sql).bind(i===1?Math.floor(cutoff/60):cutoff)));
+  await env.DB.batch(["DELETE FROM reports WHERE minute<?","DELETE FROM connection_buckets WHERE bucket+width<?"].map((sql,i)=>env.DB.prepare(sql).bind(i===0?Math.floor(cutoff/60):cutoff)));
   await env.DB.batch([env.DB.prepare("DELETE FROM control_jobs WHERE state IN ('done','failed') AND finished<?").bind(now-90*86400),
     env.DB.prepare('DELETE FROM admin_events WHERE at<?').bind(now-90*86400),env.DB.prepare('DELETE FROM rp_sessions WHERE expires<?').bind(now),
     env.DB.prepare('DELETE FROM oauth_attempts WHERE expires<?').bind(now),
@@ -161,7 +118,6 @@ async function prune(env,now) {
 export default {
   async fetch(request,env) {
     const url=new URL(request.url);
-    if (url.pathname === "/private/mac-probe-ingest" && request.method === "POST" && url.protocol === "https:") return ingestMacProbe(request,env,clock());
     if (url.pathname.startsWith('/private/') || url.pathname.startsWith('/sub/')) {
       try {return await privateAPI(request,env,clock());}
       catch {return response({error:'Unavailable'},503);}
@@ -173,8 +129,7 @@ export default {
     }
     if (url.pathname.startsWith("/status/")) {
       const now = clock();
-      const legacyEntries = !(Number(env.AGGREGATE_START) > 0 && now >= Number(env.AGGREGATE_START));
-      const status = await readStatus(request, env.DB, now, Number(env.PLAN_BANDWIDTH_GB), env.INSTANCE_ID, legacyEntries);
+      const status = await readStatus(request, env.DB, now, Number(env.PLAN_BANDWIDTH_GB), env.INSTANCE_ID);
       if (status) return status;
     }
     if (request.method === "POST" && (url.pathname === "/api/report" || /^\/i\/[a-f0-9]{64}$/.test(url.pathname))) {
@@ -186,6 +141,5 @@ export default {
     if (event.cron === usageCron) return refreshCloudflareUsage(env,event.scheduledTime);
     const now=Math.floor(event.scheduledTime/1000);
     if(event.cron==="15 3 * * *") await prune(env,now);
-    else await observe(env,now);
   }
 };

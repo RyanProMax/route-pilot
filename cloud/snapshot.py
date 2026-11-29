@@ -9,6 +9,7 @@ import tempfile
 import time
 import sys
 import sqlite3
+from routepilot_aggregate import record as aggregate_record
 from routepilot_traffic import record
 from routepilot_devices import collect
 from routepilot_accounting import collect as account
@@ -47,9 +48,16 @@ properties = dict(line.split("=", 1) for line in unit.splitlines() if "=" in lin
 security["reporter_sandboxed"] = all(properties.get(key) == value for key, value in {
     "User": "routepilot-report", "NoNewPrivileges": "yes", "ProtectSystem": "strict", "CapabilityBoundingSet": ""}.items())
 metrics["security"] = security
+payload = {"schema": 1, "ts": now, "metrics": metrics}
+if usage is not None: payload['usage'] = usage
+aggregate_start = settings.get('aggregate_start')
+if aggregate_start is not None and now >= aggregate_start:
+    aggregation = aggregate_record(directory/'aggregate.sqlite3', aggregate_start, now,
+        {'peak':metrics['connections'],'device_peak':metrics.get('devices')},
+        snapshot={key:value for key,value in payload.items() if key != 'usage'})
+    payload = {**payload, 'schema':2, '_windows':aggregation['windows'], '_upload_due':aggregation['upload_due']}
+    if usage is not None: payload['usage_ts'] = now
 with tempfile.NamedTemporaryFile(mode="w", dir=directory, delete=False) as file:
-    payload = {"schema": 1, "ts": now, "metrics": metrics}
-    if usage is not None: payload['usage'] = usage
     json.dump(payload, file, separators=(",", ":"))
     os.fchown(file.fileno(), 0, grp.getgrnam("routepilot-report").gr_gid)
     os.fchmod(file.fileno(), 0o640)

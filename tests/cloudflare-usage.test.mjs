@@ -13,7 +13,8 @@ test('midnight collection survives cold starts, concurrent runs and failed refre
   let calls = 0;
   const read = async (_, at) => {
     calls++;
-    return {status:'ready', at, metrics:[{used:0}]};
+    const keys = [['Workers / Pages','请求数'],['D1','读取行数'],['D1','写入行数'],['D1','数据库存储'],['D1','数据库数量'],['KV','存储'],['Pages','成功构建']];
+    return {status:'ready', at, metrics:keys.map(([product,title])=>({product,title,used:0}))};
   };
   try {
     assert.equal(nextUsageUpdate(before),midnight);

@@ -1,5 +1,5 @@
 [Unit]
-Description=route-pilot host heartbeat every minute
+Description=Route Pilot resource and connection collection
 
 [Timer]
 OnCalendar=*-*-* *:*:15

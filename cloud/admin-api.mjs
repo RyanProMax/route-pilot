@@ -1,6 +1,5 @@
 import { latestAggregate } from './aggregate.mjs';
 import { cloudflareUsage } from './cloudflare-usage.mjs';
-import { macProbeSummaries } from './mac-probe.mjs';
 import { authenticatedAccount, digest, privateHeaders } from "./auth.mjs";
 const json = (value, status = 200) =>
   Response.json(value, { status, headers: privateHeaders });
@@ -297,7 +296,6 @@ export async function adminAPI(request, env, now, helpers) {
         name: env.INSTANCE_NAME ?? env.INSTANCE_ID,
         country: env.INSTANCE_COUNTRY ?? "",
       },
-      macProbes: await macProbeSummaries(db, now),
       reportedAt: last?.ts ?? null,
       freshFor:last?.freshFor??150,
       serviceHealthy:

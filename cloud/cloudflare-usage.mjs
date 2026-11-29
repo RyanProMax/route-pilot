@@ -220,6 +220,13 @@ function snapshotScope(env) {
   return env.CF_USAGE_PREVIEW_SCOPE || env.CF_USAGE_ACCOUNT_ID;
 }
 
+const coreUsageMetrics = [
+  'Workers / Pages/请求数', 'D1/读取行数', 'D1/写入行数', 'D1/数据库存储',
+  'D1/数据库数量', 'KV/存储', 'Pages/成功构建'
+];
+const populatedMetricKeys = report => (report.metrics ?? [])
+  .filter(m => Number.isFinite(m.used)).map(m => m.product + '/' + m.title);
+
 export async function refreshCloudflareUsage(env, now, read = collectUsage) {
   const scope = snapshotScope(env);
   if (!scope || (!env.CF_USAGE_TOKEN && !env.CF_USAGE_PREVIEW_SCOPE)) return;
@@ -228,14 +235,18 @@ export async function refreshCloudflareUsage(env, now, read = collectUsage) {
   const claim = await env.DB.prepare(`INSERT INTO rp_cloudflare_usage(scope,slot,lease_until) VALUES(?,?,?)
     ON CONFLICT(scope) DO UPDATE SET slot=excluded.slot,lease_until=excluded.lease_until
     WHERE slot < excluded.slot OR (slot=excluded.slot AND sampled_at < excluded.slot AND lease_until <= ?)
-    RETURNING slot`).bind(scope,slot,lease,now).first();
+    RETURNING slot,payload`).bind(scope,slot,lease,now).first();
   if (!claim) return;
   try {
     const report = await read(env, now);
-    if (report.status !== 'ready' || !Number.isFinite(report.at) || report.at < slot ||
-        !report.metrics?.some(metric => Number.isFinite(metric.used))) throw Error('No usable Cloudflare snapshot');
-    await env.DB.prepare('UPDATE rp_cloudflare_usage SET payload=?,sampled_at=?,lease_until=0 WHERE scope=? AND slot=? AND lease_until=?')
-      .bind(JSON.stringify(report),report.at,scope,slot,lease).run();
+    const previous = claim.payload ? JSON.parse(claim.payload) : {};
+    const required = new Set([...coreUsageMetrics, ...populatedMetricKeys(previous)]);
+    const fresh = new Set(populatedMetricKeys(report));
+    if (report.status !== 'ready' || report.at !== now || report.at < slot ||
+        [...required].some(key => !fresh.has(key))) throw Error('Incomplete Cloudflare snapshot');
+    const written = await env.DB.prepare('UPDATE rp_cloudflare_usage SET payload=?,sampled_at=?,lease_until=0 WHERE scope=? AND slot=? AND lease_until=? RETURNING sampled_at')
+      .bind(JSON.stringify(report),report.at,scope,slot,lease).first();
+    if (written?.sampled_at !== report.at) throw Error('Cloudflare snapshot write not confirmed');
     recent.delete(env);
   } catch (error) {
     await env.DB.prepare('UPDATE rp_cloudflare_usage SET lease_until=0 WHERE scope=? AND slot=? AND lease_until=?')
