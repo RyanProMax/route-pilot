@@ -1,3 +1,4 @@
+import {hasSplitUsage, withClientUsage} from "./client-usage.mjs";
 import { latestAggregate } from './aggregate.mjs';
 import { cloudflareUsage } from './cloudflare-usage.mjs';
 import { authenticatedAccount, digest, privateHeaders } from "./auth.mjs";
@@ -15,7 +16,9 @@ const label = (x) =>
   x.length > 0 &&
   x.length <= 80 &&
   !/[\x00-\x1f\x7f]/.test(x);
-const actions = ["create", "rename", "revoke", "rotate", "publish"];
+const actions = ["create", "rename", "revoke", "rotate", "publish", "set_expiry", "delete"];
+const validExpiry = (value, now) => value === null ||
+  (Number.isSafeInteger(value) && value >= now + 60 && value <= now + 10 * 366 * 86400);
 const audit = (db, now, account, action, id, outcome) =>
   db
     .prepare(
@@ -113,7 +116,12 @@ export async function adminAPI(request, env, now, helpers) {
         db
           .prepare(
             `INSERT INTO managed_credentials(id,label,client,created,updated,revoked)
-     SELECT json_extract(value,'$.id'),json_extract(value,'$.label'),json_extract(value,'$.client'),json_extract(value,'$.created'),?,json_extract(value,'$.revoked') FROM json_each(?) WHERE 1
+     SELECT json_extract(value,'$.id'),json_extract(value,'$.label'),json_extract(value,'$.client'),json_extract(value,'$.created'),?,json_extract(value,'$.revoked') FROM json_each(?) AS entry
+     WHERE NOT EXISTS (
+       SELECT 1 FROM control_jobs pending
+       WHERE pending.action='create' AND pending.state IN ('queued','running')
+       AND json_extract(entry.value,'$.id') IN (json_extract(pending.payload,'$.members.clash'),json_extract(pending.payload,'$.members.shadowrocket'))
+     )
      ON CONFLICT(id) DO UPDATE SET label=excluded.label,client=excluded.client,updated=excluded.updated,revoked=MAX(managed_credentials.revoked,excluded.revoked)
      WHERE managed_credentials.label<>excluded.label OR managed_credentials.client<>excluded.client OR managed_credentials.revoked<excluded.revoked`,
           )
@@ -128,10 +136,13 @@ export async function adminAPI(request, env, now, helpers) {
       const job = await db
         .prepare(
           `UPDATE control_jobs SET state='running',lease=?,lease_until=?,attempts=attempts+1 WHERE id=(
-    SELECT id FROM control_jobs WHERE state='queued' OR (state='running' AND lease_until<? AND attempts<3) ORDER BY created,id LIMIT 1)
+    SELECT id FROM control_jobs WHERE (state='queued' OR (state='running' AND lease_until<? AND attempts<3))
+      AND (?=1 OR json_type(payload,'$.members') IS NULL)
+      AND (?=1 OR (action<>'set_expiry' AND json_extract(payload,'$.expiresAt') IS NULL))
+      AND (?=1 OR action NOT IN ('delete','revoke') OR json_type(payload,'$.targets') IS NULL) ORDER BY created,id LIMIT 1)
     RETURNING id,action,device_id,payload,lease`,
         )
-        .bind(lease, now + 120, now)
+        .bind(lease, now + 120, now, body.pairVersion === 1 ? 1 : 0, body.expiryVersion === 1 ? 1 : 0, body.manageVersion === 1 ? 1 : 0)
         .first();
       const credential = job
         ? await db
@@ -162,25 +173,64 @@ export async function adminAPI(request, env, now, helpers) {
       const guarded = (sql, args) =>
         db.prepare(sql).bind(...args, job.id, body.lease);
       const statements = [];
-      if (body.ok) {
+      const jobPayload = JSON.parse(job.payload);
+      if (body.ok && ["delete","revoke"].includes(job.action) && jobPayload.targets) {
+        const expected = [...jobPayload.targets].sort();
+        if (!Array.isArray(body.deactivated) || body.deactivated.length!==expected.length ||
+            [...body.deactivated].sort().some((value,i)=>value!==expected[i]))
+          return json({error:"Invalid result"},400);
+        const affected = [...new Set([job.device_id,...expected])];
+        statements.push(guarded(
+          `UPDATE managed_credentials SET revoked=1,updated=? WHERE id IN (SELECT value FROM json_each(?)) AND ${guard}`,
+          [now,JSON.stringify(affected)]));
+        statements.push(guarded(
+          `UPDATE subscriptions SET revoked=1,ciphertext='',iv='',updated=? WHERE id IN (SELECT value FROM json_each(?)) AND ${guard}`,
+          [now,JSON.stringify(affected)]));
+        if (job.action === "delete")
+          statements.push(guarded(`UPDATE managed_credentials SET deleted_at=? WHERE id=? AND ${guard}`,[now,job.device_id]));
+      } else if (body.ok && job.action === "set_expiry") {
+        const {expiresAt}=jobPayload;
+        if (body.expiresAt!==expiresAt)
+          return json({ error:"Invalid result" },400);
+        statements.push(guarded(
+          `UPDATE managed_credentials SET expires_at=?,updated=? WHERE id=? AND revoked=0 AND ${guard}`,
+          [expiresAt,now,job.device_id]));
+      } else if (body.ok) {
         const d = body.credential;
+        const payload = jobPayload;
+        const paired = !!payload.members;
         if (
-          !inventory(d) ||
+          !(paired ? d?.client === "pair" && inventory({...d, client:"clash"}) : inventory(d)) ||
           d.id !== job.device_id ||
           d.revoked !== (job.action === "revoke")
         )
           return json({ error: "Invalid credential" }, 400);
         if (
           job.action === "create" &&
-          (d.label !== JSON.parse(job.payload).label ||
-            d.client !== JSON.parse(job.payload).client)
+          (d.label !== payload.label || (!paired && d.client !== payload.client))
         )
           return json({ error: "Invalid result" }, 400);
         if (
           job.action === "rename" &&
-          d.label !== JSON.parse(job.payload).label
+          d.label !== payload.label
         )
           return json({ error: "Invalid result" }, 400);
+        if (paired) {
+          if (!Array.isArray(body.members) || body.members.length !== 2 ||
+              new Set(body.members.map(m=>m?.client)).size !== 2 ||
+              body.members.some(m => !inventory(m) || m.id !== payload.members[m.client] ||
+                m.id === d.id || m.label !== "Client " + m.id || m.revoked !== d.revoked))
+            return json({ error: "Invalid client pair" }, 400);
+          for (const m of body.members) {
+            statements.push(guarded(
+              `INSERT INTO managed_credentials(id,label,client,created,updated,revoked) SELECT ?,?,?,?,?,? WHERE ${guard}
+               ON CONFLICT(id) DO UPDATE SET updated=excluded.updated,revoked=excluded.revoked`,
+              [m.id,m.label,m.client,m.created,now,Number(m.revoked)]));
+            if (job.action === "create") statements.push(guarded(
+              `INSERT INTO credential_client_usage(parent_id,member_id,client) SELECT ?,?,? WHERE ${guard}`,
+              [d.id,m.id,m.client]));
+          }
+        }
         if (d.revoked)
           statements.push(
             guarded(
@@ -271,7 +321,7 @@ export async function adminAPI(request, env, now, helpers) {
         .prepare(
           `SELECT m.*,s.revoked AS download_revoked,s.id IS NOT NULL AS has_subscription,
     u.online,u.uplink,u.downlink,u.at,u.since,u.gaps FROM managed_credentials m LEFT JOIN subscriptions s ON s.id=m.id
-    LEFT JOIN credential_usage u ON u.id=m.id AND u.month=? ORDER BY m.revoked,m.created DESC`,
+    LEFT JOIN credential_usage u ON u.id=m.id AND u.month=? WHERE m.deleted_at IS NULL ORDER BY m.revoked,m.created DESC`,
         )
         .bind(month),
       db.prepare(
@@ -282,6 +332,10 @@ export async function adminAPI(request, env, now, helpers) {
       db.prepare(
         "SELECT at,action,device_id,outcome FROM admin_events ORDER BY id DESC LIMIT 100",
       ),
+      db.prepare(`SELECT link.parent_id,link.member_id,link.client,
+        hist.uplink AS history_uplink,hist.downlink AS history_downlink,hist.at AS history_at
+        FROM credential_client_usage link LEFT JOIN credential_client_usage_history hist
+          ON hist.parent_id=link.parent_id AND hist.client=link.client AND hist.month=?`).bind(month),
     ]);
     let last = results[2].results[0];
     const aggregate=await latestAggregate(db,'vps');
@@ -306,13 +360,14 @@ export async function adminAPI(request, env, now, helpers) {
         : null,
       controlReady: !!env.CONTROL_SHA256,
       controlSeen: results[3].results[0]?.seen ?? null,
-      credentials: results[0].results.map((r) => ({
+      credentials: withClientUsage(results[0].results.map((r) => ({
         ...r,
+        expired: r.expires_at !== null && r.expires_at <= now,
         revoked: !!r.revoked,
         has_subscription: !!r.has_subscription,
         download_revoked: !!r.download_revoked,
         online: r.at && now - r.at <= (last?.freshFor??150) ? !!r.online : null,
-      })),
+      })), results[5].results),
       jobs: results[1].results.map((r) => ({
         ...r,
         payload: JSON.parse(r.payload),
@@ -329,9 +384,9 @@ export async function adminAPI(request, env, now, helpers) {
       return json({ error: "Forbidden" }, 403);
     const row = await db
       .prepare(
-        "SELECT s.* FROM subscriptions s JOIN managed_credentials m ON m.id=s.id WHERE s.id=? AND s.revoked=0 AND m.revoked=0",
+        "SELECT s.* FROM subscriptions s JOIN managed_credentials m ON m.id=s.id WHERE s.id=? AND s.revoked=0 AND m.revoked=0 AND m.deleted_at IS NULL AND (m.expires_at IS NULL OR m.expires_at>?)",
       )
-      .bind(access[1])
+      .bind(access[1],now)
       .first();
     if (!row) return json({ error: "Subscription unavailable" }, 404);
     let files;
@@ -382,24 +437,47 @@ export async function adminAPI(request, env, now, helpers) {
       return json({ error: "Invalid name" }, 400);
     if (
       body.action === "create" &&
-      !["clash", "shadowrocket"].includes(body.client)
+      body.client != null && !["clash", "shadowrocket"].includes(body.client)
     )
       return json({ error: "Invalid client" }, 400);
     const id = body.action === "create" ? random(12) : body.deviceId;
     if (!identity(id)) return json({ error: "Invalid credential" }, 400);
+    const expiry = body.action === "set_expiry" || body.action === "create" && Object.hasOwn(body,"expiresAt");
+    if (expiry && !validExpiry(body.expiresAt, now)) return json({error:"Invalid expiry"},400);
+    let members, targets;
     if (body.action === "create") {
-      const count = await db
-        .prepare("SELECT count(*) n FROM managed_credentials WHERE revoked=0")
-        .first();
-      if (count.n >= 32)
-        return json({ error: "Credential limit reached" }, 409);
-    } else if (
-      !(await db
-        .prepare("SELECT id FROM managed_credentials WHERE id=? AND revoked=0")
-        .bind(id)
-        .first())
-    )
-      return json({ error: "Credential unavailable" }, 409);
+      if (body.client == null) members = {clash:random(12),shadowrocket:random(12)};
+      const count = await db.prepare(`SELECT
+        (SELECT count(*) FROM managed_credentials WHERE revoked=0 AND client<>'pair') +
+        (SELECT 2*count(*) FROM control_jobs WHERE action='create' AND state IN ('queued','running') AND json_type(payload,'$.members') IS NOT NULL) n`).first();
+      if (count.n + (members ? 2 : 1) > 32) return json({ error: "Credential limit reached" }, 409);
+    } else {
+      const target = await db.prepare("SELECT id,client,revoked,expires_at FROM managed_credentials WHERE id=? AND deleted_at IS NULL").bind(id).first();
+      const isStopping = body.action === "delete" || body.action === "revoke";
+      if (!target || (!isStopping && (target.revoked || (target.expires_at !== null && target.expires_at <= now)))) return json({ error: "Credential unavailable" }, 409);
+      if (isStopping || body.action === "set_expiry") {
+        const owner = await db.prepare("SELECT 1 FROM credential_client_usage WHERE member_id=?").bind(id).first();
+        if (owner) return json({error:"Credential unavailable"},409);
+        const linked = await db.prepare("SELECT member_id FROM credential_client_usage WHERE parent_id=?").bind(id).all();
+        if (target.client === "pair" && linked.results.length !== 2) {
+          // A failed create can have partially installed identities without a published group.
+          if (!isStopping) return json({error:"Credential unavailable"},409);
+          const creation = await db.prepare("SELECT payload FROM control_jobs WHERE device_id=? AND action='create' ORDER BY created DESC LIMIT 1").bind(id).first();
+          const fallback = creation ? Object.values(JSON.parse(creation.payload).members ?? {}) : [];
+          if (fallback.length !== 2 || new Set(fallback).size !== 2 || !fallback.every(identity))
+            return json({error:"Credential unavailable"},409);
+          linked.results = fallback.map(member_id=>({member_id}));
+        }
+        targets = [...(target.client === "pair" ? [] : [id]),...linked.results.map(x=>x.member_id)];
+      } else if (target.client === "pair") {
+        const links = await db.prepare("SELECT client,member_id FROM credential_client_usage WHERE parent_id=?").bind(id).all();
+        members = Object.fromEntries(links.results.map(x=>[x.client,x.member_id]));
+        if (!identity(members.clash) || !identity(members.shadowrocket) || members.clash === members.shadowrocket)
+          return json({ error: "Credential unavailable" }, 409);
+      } else if (await hasSplitUsage(db, id)) {
+        return json({ error: "Split subscription requires coordinated management" }, 409);
+      }
+    }
     if (
       await db
         .prepare(
@@ -420,8 +498,10 @@ export async function adminAPI(request, env, now, helpers) {
     )
       return json({ error: "Name already exists" }, 409);
     const payload = {
+      ...(expiry ? {expiresAt:body.expiresAt} : {}),
+      ...(targets ? {targets} : {}),
       ...(body.label ? { label: body.label } : {}),
-      ...(body.action === "create" ? { client: body.client } : {}),
+      ...(members ? {members} : body.action === "create" ? {client:body.client} : {}),
     };
     const statements = [
       db
@@ -442,11 +522,11 @@ export async function adminAPI(request, env, now, helpers) {
       statements.push(
         db
           .prepare(
-            "INSERT INTO managed_credentials(id,label,client,created,updated,revoked) VALUES(?,?,?,?,?,0)",
+            "INSERT INTO managed_credentials(id,label,client,created,updated,revoked,expires_at) VALUES(?,?,?,?,?,0,?)",
           )
-          .bind(id, body.label, body.client, now, now),
+          .bind(id, body.label, members ? "pair" : body.client, now, now, expiry ? body.expiresAt : null),
       );
-    if (body.action === "revoke")
+    if (body.action === "revoke" || body.action === "delete")
       statements.push(
         db
           .prepare("UPDATE subscriptions SET revoked=1,updated=? WHERE id=?")

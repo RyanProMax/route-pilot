@@ -4,8 +4,8 @@
 @source "./beui";
 
 @theme inline {
-  --color-primary: var(--rp-tab-active);
-  --color-primary-foreground: #fff;
+  --color-primary: var(--rp-choice-bg);
+  --color-primary-foreground: var(--rp-choice-ink);
   --color-foreground: var(--rp-ink);
   --color-card-foreground: var(--rp-ink);
   --color-muted-foreground: var(--rp-muted);

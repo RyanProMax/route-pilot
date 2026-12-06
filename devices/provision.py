@@ -10,6 +10,7 @@ import sys
 import time
 import tempfile
 from devices.registry import Registry
+from devices.quic_profile import clash_profile, shadowrocket_nodes
 
 EMAIL_PREFIX='rp.'
 EMAIL_SUFFIX='@routepilot.invalid'
@@ -84,8 +85,8 @@ def build_profiles(source,device,settings):
     creds={'uuid':device['credential'],'private_key':reality['privateKey'],
            'public_key':render.public_key(reality['privateKey']),'short_id':reality['shortIds'][0]}
     files=render.build(inv,creds)
-    return {'clash.yaml':files['clash-verge.yaml'],
-            'shadowrocket.txt':files['shadowrocket-nodes.txt'],
+    return {'clash.yaml':clash_profile(files['clash-verge.yaml'],device,node['id']),
+            'shadowrocket.txt':shadowrocket_nodes(files['shadowrocket-nodes.txt'],device),
             'rules.conf':files['shadowrocket-rules.conf']}
 
 def provision(registry,settings,label,client):

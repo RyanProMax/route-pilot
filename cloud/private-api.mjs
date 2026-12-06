@@ -1,3 +1,5 @@
+import {routeDownloads} from './download-routing.mjs';
+import {hasSplitUsage} from "./client-usage.mjs";
 import { latestAggregate } from './aggregate.mjs';
 import {authAPI, authenticatedAccount, digest, privateHeaders} from './auth.mjs';
 import {adminAPI} from './admin-api.mjs';
@@ -49,11 +51,13 @@ export async function privateAPI(request, env, now) {
   if (path.startsWith('/sub/')) {
     const match = /^\/sub\/([A-Za-z0-9_-]{43})\/(clash\.yaml|shadowrocket\.txt|rules\.conf)$/.exec(path);
     if (!match || !['GET','HEAD'].includes(request.method)) return json({error:'Not found'},404);
-    const row = await env.DB.prepare('SELECT * FROM subscriptions WHERE token_hash=? AND revoked=0').bind(await digest(match[1])).first();
+    const row = await env.DB.prepare(`SELECT s.* FROM subscriptions s LEFT JOIN managed_credentials m ON m.id=s.id
+      WHERE s.token_hash=? AND s.revoked=0 AND COALESCE(m.revoked,0)=0 AND m.deleted_at IS NULL AND (m.expires_at IS NULL OR m.expires_at>?)`).bind(await digest(match[1]),now).first();
     if (!row) return json({error:'Not found'},404);
     let content;
     try {content = (await decrypt(row, env))[match[2]];} catch {return json({error:'Unavailable'},503);}
     if (typeof content !== 'string') return json({error:'Not found'},404);
+    content = routeDownloads(match[2],content);
     const title = 'route-pilot · ' + (env.INSTANCE_NAME || env.INSTANCE_ID || '节点');
     const extension = match[2].split('.').at(-1), filename = title + '.' + extension;
     // RFC 6266/8187: Verge prefers filename*. An unquoted ASCII fallback also
@@ -83,6 +87,7 @@ export async function privateAPI(request, env, now) {
     if (request.method !== 'POST') return json({error:'Method not allowed'},405);
     let body; try {body = await readBody(request,400_000);} catch {return json({error:'Invalid request'},400);}
     if (!/^[a-f0-9]{24}$/.test(body.id ?? '')) return json({error:'Invalid identity'},400);
+    if (await hasSplitUsage(env.DB, body.id)) return json({error:'Split subscription requires coordinated management'},409);
     if (path === '/private/manage/revoke') {
       await env.DB.prepare('UPDATE subscriptions SET revoked=1,ciphertext=\'\',iv=\'\',updated=? WHERE id=?').bind(now,body.id).run();
       return json({ok:true});

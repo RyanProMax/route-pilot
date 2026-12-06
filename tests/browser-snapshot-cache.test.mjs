@@ -63,17 +63,16 @@ test('storage rejection is optional and never blocks successful online data',asy
   const initial=await readInitialData();assert(initial.bundle);assert.equal(initial.error,false);
 });
 
-test('a 503 on the combined status endpoint recovers all three public ranges', async t => {
-  setup(t);
-  const sample = bundle();
+test('a 503 on the combined status endpoint rejects without requesting individual ranges and preserves cache', async t => {
+  const { store } = setup(t);
+  await readInitialData();
+  const prior = store.get('routepilot:public:v1:status:tokyo');
   const paths = [];
   t.mock.method(globalThis, 'fetch', async path => {
     paths.push(path);
-    const range = path.split('/').pop().split('.')[0];
-    return range === 'all' ? new Response(null, {status:503}) : Response.json({instanceId:'tokyo', ...sample.windows[range]});
+    return path === '/quality/tokyo.json' ? Response.json(bundle()) : new Response(null, { status: 503 });
   });
-  const result = await readStatus('tokyo');
-  assert.deepEqual(paths, ['/quality/tokyo.json', ...['all','24h','7d','30d'].map(key=>'/status/tokyo/'+key+'.json')]);
-  assert.equal(result.windows['7d'].width, 8400);
-  assert.deepEqual(cachedStatus('tokyo'),result);
+  await assert.rejects(readStatus('tokyo'), /Status unavailable/);
+  assert.deepEqual(paths, ['/quality/tokyo.json', '/status/tokyo/all.json']);
+  assert.equal(store.get('routepilot:public:v1:status:tokyo'), prior);
 });

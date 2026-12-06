@@ -86,7 +86,7 @@ export function StatusOverview({ initial, pending, privateNode, hidden }: {
       const next = await readStatus(instanceId, signal);
       if (signal.aborted) return;
       setBundle(next); setError(false); setNow(Date.now() / 1000);
-    }, { initialDelay, onError: () => setError(true) });
+    }, { initialDelay, retry: 60_000, onError: () => setError(true) });
   }, [instanceId]);
 
   useEffect(() => {
@@ -139,13 +139,13 @@ export function StatusOverview({ initial, pending, privateNode, hidden }: {
       ),
     },
     {
-      title: '最新值',
+      title: '数值',
       key: 'latency',
       align: 'right',
       width: 102,
       className: 'check-latency',
       render: (_, item) => {
-        if (item.id.startsWith('quality-')) return <span title={(item.id === 'quality-delay' ? 'YouTube · ' : '') + (item.at === null ? '尚无样本' : '样本时段 · ' + displayTime(item.at))}>{(item.id === 'quality-stability' ? item.value?.split('（', 1)[0] : item.value) ?? '—'}</span>;
+        if (item.id.startsWith('quality-')) return <span>{(item.id === 'quality-stability' ? item.value?.split('（', 1)[0] : item.value) ?? '—'}</span>;
         return <span aria-label="最新连接数">{item.values?.[item.history.length - 1] ?? '—'}</span>;
       },
     },
@@ -210,8 +210,6 @@ export function StatusOverview({ initial, pending, privateNode, hidden }: {
                     <Flex className="history-legend" gap={16} wrap>
                       {Object.values(states).map(state => <Badge key={state.label} color={state.color} text={state.label} />)}
                     </Flex>
-                    {data?.checks.some(item => item.id.startsWith('quality-')) && <span className="history-period" title="每 5 分钟通过代理测首包延迟（YouTube）和连接成功率（经代理访问 Cloudflare）；每小时下载样本最多 4 MB。">Mac 定时采样</span>}
-                    {data && <span className="history-period">{displayTime(data.start)} – {displayTime(data.at)}</span>}
                   </div>
                   </>}
                 </TabsContent>)}

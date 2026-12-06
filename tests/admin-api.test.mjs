@@ -193,14 +193,14 @@ test("credential lifecycle: idempotent queue, encrypted export, rotation and com
       deviceId: device.id,
     });
     assert.equal((await call("/sub/" + token + "/clash.yaml")).status, 404);
-    job = (await (await agent("poll", { credentials: [device] })).json()).job;
+    job = (await (await agent("poll", { credentials: [device], manageVersion:1 })).json()).job;
     assert.equal(
       (
         await agent("ack", {
           id: job.id,
           lease: job.lease,
           ok: true,
-          credential: { ...device, revoked: true },
+          deactivated:[device.id],
         })
       ).status,
       200,
@@ -305,4 +305,98 @@ test("expired leases cannot commit a profile or mark failed work as successful",
   } finally {
     sql.close();
   }
+});
+
+test("name-only creation provisions a private client pair; legacy agent cannot pick it up", async () => {
+  const {sql,call,agent} = await setup();
+  const path='/private/credentials';
+  const token=randomBytes(32).toString('base64url');
+  const files={'clash.yaml':'CV profile','shadowrocket.txt':'SR nodes','rules.conf':'SR rules'};
+  try {
+    const req={requestId:id(),action:'create',label:'New customer'};
+    assert.equal((await call(path,req)).status,202);
+    assert.equal((await call(path,req)).status,202);
+    assert.equal((await (await agent('poll',{credentials:[]})).json()).job,null);
+    const {job}=await (await agent('poll',{credentials:[],pairVersion:1})).json();
+    const parent={...job.credential,revoked:false};
+    assert.equal(parent.client,'pair');
+    const members=Object.entries(job.payload.members).map(([client,id])=>({id,client,label:'Client '+id,created:now,revoked:false}));
+    assert.equal(new Set([parent.id,...members.map(m=>m.id)]).size,3);
+    const ack={id:job.id,lease:job.lease,ok:true,credential:parent,members,token,files};
+    assert.equal((await agent('ack',{...ack,members:[members[0],members[0]]})).status,400);
+    assert.equal((await agent('ack',ack)).status,200);
+    assert.equal((await agent('ack',ack)).status,200);
+    const result=await (await call(path+'/'+parent.id+'/access',{})).json();
+    assert.equal(result.urls['clash.yaml'],origin+'/sub/'+token+'/clash.yaml');
+    assert.equal(await (await call('/sub/'+token+'/clash.yaml')).text(),'CV profile');
+    assert.equal(await (await call('/sub/'+token+'/shadowrocket.txt')).text(),'SR nodes');
+    assert.equal((await call(path,{requestId:id(),action:'revoke',deviceId:members[0].id})).status,409);
+    const consoleData=await (await call('/private/console')).json();
+    assert.deepEqual(consoleData.credentials.map(r=>r.label),['New customer']);
+    assert.deepEqual(consoleData.credentials[0].clientUsage.map(x=>x.client),['shadowrocket','clash']);
+    assert.equal((await call(path,{requestId:id(),action:'rename',deviceId:parent.id,label:'Renamed'})).status,202);
+    const rename=(await (await agent('poll',{credentials:members,pairVersion:1})).json()).job;
+    assert.deepEqual(rename.payload.members,job.payload.members);
+    assert.equal((await agent('ack',{...ack,id:rename.id,lease:rename.lease,credential:{...parent,label:'Renamed'}})).status,200);
+    assert.equal((await call(path,{requestId:id(),action:'revoke',deviceId:parent.id})).status,202);
+    assert.equal((await call('/sub/'+token+'/clash.yaml')).status,404);
+    const revoke=(await (await agent('poll',{credentials:members,pairVersion:1,manageVersion:1})).json()).job;
+    assert.equal((await agent('ack',{id:revoke.id,lease:revoke.lease,ok:true,deactivated:[members[0].id]})).status,400);
+    assert.equal((await agent('ack',{id:revoke.id,lease:revoke.lease,ok:true,deactivated:members.map(x=>x.id)})).status,200);
+    assert.deepEqual(sql.prepare('SELECT revoked FROM managed_credentials ORDER BY id').all().map(r=>r.revoked),[1,1,1]);
+    assert.equal((await call(path,{requestId:id(),action:'delete',deviceId:parent.id})).status,202);
+    const deletion=(await (await agent('poll',{credentials:members,pairVersion:1,manageVersion:1})).json()).job;
+    assert.equal(deletion.action,'delete');
+    assert.equal((await agent('ack',{id:deletion.id,lease:deletion.lease,ok:true,deactivated:members.map(x=>x.id)})).status,200);
+    assert.deepEqual((await (await call('/private/console')).json()).credentials,[]);
+  } finally { sql.close(); }
+});
+
+test("expiring profiles cut off at the deadline and permanent stays valid", async () => {
+  const {sql,call,agent} = await setup();
+  const path='/private/credentials';
+  const deadline=now+240;
+  const files={'clash.yaml':'cv','shadowrocket.txt':'sr','rules.conf':'rules'};
+  const token=randomBytes(32).toString('base64url');
+  try {
+    assert.equal((await call(path,{requestId:id(),action:'create',label:'Expiry',expiresAt:now+1})).status,400);
+    assert.equal((await call(path,{requestId:id(),action:'create',label:'Expiry',expiresAt:deadline})).status,202);
+    assert.equal((await (await agent('poll',{credentials:[],pairVersion:1})).json()).job,null);
+    const {job}=await (await agent('poll',{credentials:[],pairVersion:1,expiryVersion:1})).json();
+    const group={...job.credential,revoked:false};
+    const members=Object.entries(job.payload.members).map(([client,id])=>({id,client,label:'Client '+id,created:now,revoked:false}));
+    assert.equal(job.payload.expiresAt,deadline);
+    assert.equal((await agent('ack',{id:job.id,lease:job.lease,ok:true,credential:group,members,token,files})).status,200);
+    for(const format of ['clash.yaml','shadowrocket.txt','rules.conf']){
+      assert.equal((await call('/sub/'+token+'/'+format,undefined,{},deadline-1)).status,200);
+      assert.equal((await call('/sub/'+token+'/'+format,undefined,{},deadline)).status,404);
+    }
+    assert.equal((await call(path+'/'+group.id+'/access',{}, {},deadline)).status,404);
+    assert.equal((await call(path,{requestId:id(),action:'set_expiry',deviceId:group.id,expiresAt:null},{},deadline)).status,409);
+    const result=await (await call('/private/console',undefined,{},deadline)).json();
+    assert.equal(result.credentials[0].expired,true);
+    const update={requestId:id(),action:'set_expiry',deviceId:group.id,expiresAt:null};
+    assert.equal((await call(path,update,{},now+10)).status,202);
+    const task=(await (await agent('poll',{credentials:members,pairVersion:1,expiryVersion:1},now+10)).json()).job;
+    assert.equal(task.action,'set_expiry');
+    assert.deepEqual(task.payload.targets.sort(),members.map(x=>x.id).sort());
+    assert.equal((await agent('ack',{id:task.id,lease:task.lease,ok:true,expiresAt:null},now+10)).status,200);
+    assert.equal((await call('/sub/'+token+'/clash.yaml',undefined,{},deadline)).status,200);
+  } finally { sql.close(); }
+});
+
+
+test("stop includes the retained legacy identity and both linked client identities", async()=>{
+  const {sql,call,agent}=await setup();
+  const legacy='a'.repeat(24),s='b'.repeat(24),c='c'.repeat(24);
+  try{
+    for (const [id,label,client] of [[legacy,'Ryan','clash'],[s,'Client S','shadowrocket'],[c,'Client C','clash']])
+      sql.prepare("INSERT INTO managed_credentials(id,label,client,created,updated) VALUES(?,?,?,?,?)").run(id,label,client,now,now);
+    sql.prepare("INSERT INTO credential_client_usage VALUES(?,?,'shadowrocket'),(?,?,'clash')").run(legacy,s,legacy,c);
+    assert.equal((await call('/private/credentials',{requestId:id(),action:'revoke',deviceId:legacy})).status,202);
+    assert.equal((await (await agent('poll',{credentials:[],pairVersion:1,expiryVersion:1})).json()).job,null);
+    const {job}=await (await agent('poll',{credentials:[],manageVersion:1})).json();
+    assert.deepEqual([...job.payload.targets].sort(),[legacy,s,c]);
+    assert.equal((await agent('ack',{id:job.id,lease:job.lease,ok:true,deactivated:[legacy,s,c]})).status,200);
+  }finally{sql.close();}
 });

@@ -1,0 +1,10 @@
+[Unit]
+Description=Expire route-pilot credentials at the minute boundary
+
+[Timer]
+OnCalendar=*-*-* *:*:00
+OnBootSec=3s
+AccuracySec=1s
+
+[Install]
+WantedBy=timers.target

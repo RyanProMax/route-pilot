@@ -1,7 +1,8 @@
 import { type ReactNode, useEffect, useId, useRef, useState } from "react";
 import { Alert, Skeleton } from "antd";
-import { Boxes, Braces, ChevronDown, Cloud, Database, HardDrive, Layers3, TriangleAlert } from "lucide-react";
+import { ChevronDown, TriangleAlert } from "lucide-react";
 import { pollVisible } from "./polling";
+import { featuredQuotas, quotaKey, quotaSummary, sortAccounts } from "./cloudflare-usage-model.mjs";
 import "./cloudflare-usage.css";
 
 type Metric = {
@@ -10,11 +11,11 @@ type Metric = {
   projects: { name: string; used: number }[] | null;
 };
 type Snapshot = { status: "ready"; at: number; dayEnd: number; monthStart: number; monthEnd: number; calendarEnd: number; metrics: Metric[] };
-type AccountSnapshot = {name:string; snapshot:Snapshot|null};
-type UsageReport = Snapshot & {accounts?:AccountSnapshot[]; nextUpdateAt:number; stale?:boolean};
+type HistorySample = {at:number; metrics:Pick<Metric,"product"|"title"|"window"|"used"|"limit">[]};
+type AccountSnapshot = {name:string; snapshot:Snapshot|null; recent?:HistorySample[]};
+type UsageReport = Snapshot & {accounts?:AccountSnapshot[]; recent?:HistorySample[]; nextUpdateAt:number; stale?:boolean};
 const percent = new Intl.NumberFormat("zh-CN", {style:"percent", maximumFractionDigits:2});
 const number = new Intl.NumberFormat("zh-CN", {maximumFractionDigits:2});
-const date = (at: number) => new Date(at).toLocaleString("zh-CN", {month:"2-digit",day:"2-digit",hour:"2-digit",minute:"2-digit",hour12:false});
 const periodNames = {day:"每日", month:"每月", calendar:"每月", size:"当前占用"};
 const metricKey = (m: Metric) => m.product + " · " + m.title;
 
@@ -24,14 +25,6 @@ function share(part: number, total: number) {
   return value > 0 && value < .0001 ? "<0.01%" : percent.format(value);
 }
 
-function ResetDates({report}: {report:Snapshot}) {
-  const splitMonth = report.monthEnd !== report.calendarEnd;
-  return <div className="usage-dates">
-    <span>更新于 {date(report.at)}</span>
-    <span>{splitMonth ? "账期重置" : "月额度重置"} {date(report.monthEnd)}</span>
-    {splitMonth && <span>自然月重置 {date(report.calendarEnd)}</span>}
-  </div>;
-}
 function quantity(value: number, unit: string) {
   if (unit === "B") {
     const level = Math.min(3, Math.max(0, Math.floor(Math.log10(value || 1) / 3)));
@@ -39,11 +32,6 @@ function quantity(value: number, unit: string) {
   }
   const amount = value > 0 && value < .01 ? "<0.01" : number.format(value);
   return amount + " " + unit;
-}
-function ProductIcon({product}: {product:string}) {
-  const Icon = product === "D1" ? Database : product === "KV" ? Layers3 : product === "R2" ? HardDrive
-    : product.includes("Workers") ? Cloud : product === "Pages" ? Braces : Boxes;
-  return <span className="usage-icon" data-product={product}><Icon size={17} strokeWidth={1.65} aria-hidden="true" /></span>;
 }
 function QuotaMeter({value, limit, remaining, label}: {value: number; limit: number; remaining?: boolean; label: string}) {
   const displayed = remaining ? Math.max(0, limit - value) : value;
@@ -60,13 +48,13 @@ function Reveal({id, open, children}: {id: string; open: boolean; children: Reac
     <div className="usage-reveal-inner">{children}</div>
   </div>;
 }
-function UsageMetric({metric:m, splitMonth}: {metric:Metric;splitMonth:boolean}) {
+function UsageMetric({metric:m, splitMonth, withProduct = false}: {metric:Metric;splitMonth:boolean;withProduct?:boolean}) {
   const [open, setOpen] = useState(false);
   const panelId = useId();
   const used = m.used;
   const period = splitMonth && m.window === "month" ? "账期" : splitMonth && m.window === "calendar" ? "自然月" : periodNames[m.window];
   const summary = <>
-    <span className="usage-metric-name">{m.title}</span>
+    <span className="usage-metric-name">{withProduct ? metricKey(m) : m.title}</span>
     <span className="usage-period">{period}</span>
     <span className="usage-amount">{used === null ? "—" : (m.estimate && used > 0 ? "≈ " : "") + quantity(used,m.unit)}<small> / {quantity(m.limit,m.unit)}</small></span>
     <span className="usage-left">{used === null
@@ -109,17 +97,52 @@ function groupMetrics(metrics: readonly Metric[]): ProductGroup[] {
 function UsageGroup({group, splitMonth}: {group: ProductGroup; splitMonth: boolean}) {
   const id = useId();
   return <section className="usage-group" aria-labelledby={id}>
-    <div className="usage-group-heading"><ProductIcon product={group.product}/><h3 id={id}>{group.product}</h3></div>
+    <div className="usage-group-heading"><h3 id={id}>{group.product}</h3></div>
     {group.metrics.map(metric => <UsageMetric key={metricKey(metric)} metric={metric} splitMonth={splitMonth}/>)}
+  </section>;
+}
+
+function AccountUsage({account, slot}: {account:AccountSnapshot; slot:number}) {
+  const [open,setOpen] = useState(false);
+  const [showAll,setShowAll] = useState(false);
+  const id=useId(), fullId=useId();
+  const report=account.snapshot;
+  const {top,warnings}=quotaSummary(report?.metrics);
+  const stale=Boolean(report && report.at < slot);
+  const pressure=top && top.used !== null ? top.used / top.limit : 0;
+  const featured=report ? featuredQuotas(report.metrics,account.recent,Math.max(report.at,slot)) : [];
+  const splitMonth=Boolean(report && report.monthEnd !== report.calendarEnd);
+  return <section className="usage-account-panel console-panel">
+    <button type="button" className="usage-account-row" aria-expanded={open} aria-controls={id} onClick={()=>setOpen(value=>!value)}>
+      <span className="usage-account-name">{account.name}{stale && <small>上次数据</small>}</span>
+      {top
+        ? <span className="usage-account-quota" data-risk={pressure >= 1 ? "full" : pressure >= .8 ? "warning" : undefined}><span>{metricKey(top)}{warnings > 1 ? <small> +{warnings - 1}</small> : null}</span>
+          <QuotaMeter value={top.used ?? 0} limit={top.limit} remaining label={metricKey(top) + "剩余比例"}/></span>
+        : <span className="usage-account-quota">暂无数据</span>}
+      <ChevronDown className="usage-chevron" size={16} aria-hidden="true"/>
+    </button>
+    <Reveal id={id} open={open}>
+      {!report ? <p className="usage-empty">暂无额度数据</p> : <>
+        <div className="usage-columns" aria-hidden="true"><span>指标</span><span>周期</span><span>已用 / 免费上限</span><span>剩余比例</span></div>
+        <div hidden={showAll}>
+          {featured.map(metric=><UsageMetric key={quotaKey(metric)} metric={metric} splitMonth={splitMonth} withProduct/>)}
+          {!featured.length && <p className="usage-empty">暂无用量</p>}
+        </div>
+        <Reveal id={fullId} open={showAll}>
+          {groupMetrics(report.metrics).map(group=><UsageGroup key={group.product} group={group} splitMonth={splitMonth}/>)}
+        </Reveal>
+        <button type="button" className="usage-more" aria-expanded={showAll} aria-controls={fullId} onClick={()=>setShowAll(value=>!value)}>
+          {showAll ? "收起全部额度" : "全部额度"}<ChevronDown size={15} aria-hidden="true"/>
+        </button>
+      </>}
+    </Reveal>
   </section>;
 }
 
 export function CloudflareUsage({onExpired}: {onExpired:()=>void}) {
   const [dataReport,setReport] = useState<UsageReport|null>(null);
-  const [accountName,setAccountName] = useState("trendbeak");
   const [message,setMessage] = useState("");
   const [busy,setBusy] = useState(true);
-  const [showAll,setShowAll] = useState(false);
   const expired = useRef(onExpired);
   expired.current = onExpired;
   useEffect(() => {
@@ -135,13 +158,13 @@ export function CloudflareUsage({onExpired}: {onExpired:()=>void}) {
       setBusy(false);
       if (data.status === "unconfigured") {
         setReport(null);
-        setMessage("尚未连接 Cloudflare 账号。请在服务端配置只读用量凭据。");
+        setMessage("尚未连接 Cloudflare 账户");
         return false;
       }
       if (!Number.isFinite(data.nextUpdateAt)) throw Error();
       if (data.status === "pending") {
         setReport(null);
-        setMessage("正在等待首份每日用量快照。");
+        setMessage("等待用量数据");
       } else if (data.status === "ready" && Array.isArray(data.metrics)) {
         setReport(data);
         setMessage("");
@@ -152,40 +175,18 @@ export function CloudflareUsage({onExpired}: {onExpired:()=>void}) {
       const checkAgain = data.refreshing || anyStale || data.status === "pending";
       nextRead = checkAgain ? Date.now() + 120_000 : data.nextUpdateAt + 1500;
       return Math.max(1, nextRead - Date.now());
-    }, {onError: () => { setBusy(false); setMessage("暂时无法读取用量快照，将自动重试。"); }});
+    }, {onError: () => { setBusy(false); setMessage("暂时无法读取用量，将自动重试"); }});
   },[]);
-  const accounts = dataReport?.accounts ?? [];
-  const selected = accounts.find(a=>a.name===accountName) ?? accounts[0];
-  const report = selected ? selected.snapshot : dataReport;
-  const stale = report && dataReport && report.at < dataReport.nextUpdateAt - 86_400_000;
-  const groups = groupMetrics(report?.metrics ?? []);
-  const primary = groups.filter(group => group.metrics.some(metric => metric.used !== 0));
-  const additional = groups.filter(group => group.metrics.every(metric => metric.used === 0));
-  const splitMonth = report?.monthEnd !== report?.calendarEnd;
+  const accounts:AccountSnapshot[] = dataReport?.accounts?.length
+    ? dataReport.accounts
+    : dataReport ? [{name:"Cloudflare",snapshot:dataReport,recent:dataReport.recent}] : [];
+  const slot=(dataReport?.nextUpdateAt ?? 0) - 86_400_000;
   return <main className="console-main usage-main">
-    <div className="usage-toolbar"><h1>Cloudflare 用量</h1>{report && <ResetDates report={report}/>}</div>
-    {accounts.length > 0 && <label className="usage-account">Cloudflare 账户
-      <select value={selected?.name ?? ""} onChange={e=>{setAccountName(e.target.value);setShowAll(false);}}>
-        {accounts.map(account=><option key={account.name} value={account.name}>{account.name}</option>)}
-      </select>
-    </label>}
-    {!message && (stale || (selected && !report)) && <Alert className="console-alert" type="info" showIcon
-      title={stale ? "此账户今日快照尚未更新，当前显示上次采集的用量。" : "此账户尚无完整快照。"}/>}
+    <div className="usage-toolbar"><h1>Cloudflare 用量</h1></div>
     {message && <Alert className="console-alert" type="info" showIcon title={message}/>}
-    {!report && busy && <Skeleton active paragraph={{rows:5}}/>}
-    {report && <section className="usage-panel console-panel" aria-label="各项免费额度">
-        <div className="usage-panel-head"><h2>免费额度</h2></div>
-        <div className="usage-columns" aria-hidden="true"><span>指标</span><span>周期</span><span>已用 / 免费上限</span><span>剩余比例</span></div>
-        {primary.map(group=><UsageGroup key={(selected?.name ?? "") + group.product} group={group} splitMonth={splitMonth}/>)}
-        {!primary.length && !showAll && <p className="usage-empty">本期暂无已使用的额度。</p>}
-        {additional.length > 0 && <>
-          <Reveal id="usage-additional" open={showAll}>
-            {additional.map(group=><UsageGroup key={(selected?.name ?? "") + group.product} group={group} splitMonth={splitMonth}/>)}
-          </Reveal>
-          <button type="button" className="usage-more" aria-expanded={showAll} aria-controls="usage-additional" onClick={()=>setShowAll(value=>!value)}>
-            {showAll ? "收起未使用产品" : "查看未使用产品"}<ChevronDown size={15} aria-hidden="true"/>
-          </button>
-        </>}
-      </section>}
+    {!dataReport && busy && <Skeleton active paragraph={{rows:5}}/>}
+    {accounts.length > 0 && <div className="usage-accounts">
+      {sortAccounts(accounts).map(account=><AccountUsage key={account.name} account={account} slot={slot}/>)}
+    </div>}
   </main>;
 }

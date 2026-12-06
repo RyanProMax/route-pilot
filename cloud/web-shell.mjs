@@ -52,9 +52,7 @@ export default {
     return new HTMLRewriter()
       .on('#root', { element(el) {
         el.setAttribute('data-session', state);
-        if (state === 'admin' && /^[a-f0-9]{24},[a-f0-9]{24}$/.test(env.CREDENTIAL_GROUP_MEMBERS ?? '')) {
-          el.setAttribute('data-credential-group', env.CREDENTIAL_GROUP_MEMBERS);
-        }
+
       } })
       .on('[data-shell-account]', { element(el) {
         if (el.getAttribute('data-shell-account') === state) el.removeAttribute('hidden');

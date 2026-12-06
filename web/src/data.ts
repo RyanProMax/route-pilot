@@ -21,7 +21,7 @@ export type InitialData = {
   error: boolean; completedAt: number;
 };
 
-async function readJSON(path: string, signal?: AbortSignal, onServerError?: (signal: AbortSignal) => Promise<unknown>) {
+async function readJSON(path: string, signal?: AbortSignal) {
   const controller = new AbortController();
   const abort = () => controller.abort();
   if (signal?.aborted) abort();
@@ -29,7 +29,6 @@ async function readJSON(path: string, signal?: AbortSignal, onServerError?: (sig
   const timer = setTimeout(abort, 15_000);
   try {
     const response = await fetch(path, { signal: controller.signal });
-    if (response.status >= 500 && onServerError && !controller.signal.aborted) return await onServerError(controller.signal);
     if (!response.ok) throw Error('Status unavailable');
     return await response.json();
   } finally {
@@ -55,14 +54,7 @@ function validInstances(entries: Instance[]) {
 export async function readStatus(instanceId: string, signal?: AbortSignal): Promise<StatusBundle> {
   const prefix = '/status/' + instanceId + '/';
   const qualityRead = instanceId === 'tokyo' ? readQuality(signal) : Promise.resolve(null);
-  const next: StatusBundle = await readJSON(prefix + 'all.json', signal, async fallbackSignal => {
-    const entries = await Promise.all(ranges.map(async range => {
-      const summary = await readJSON(prefix + range + '.json', fallbackSignal);
-      if (summary?.instanceId !== instanceId) throw Error('Invalid status');
-      return [range, summary];
-    }));
-    return {instanceId, windows: Object.fromEntries(entries)};
-  });
+  const next: StatusBundle = await readJSON(prefix + 'all.json', signal);
   if (!validStatus(next, instanceId)) throw Error('Invalid status');
   const quality = await qualityRead;
   if (quality) for (const range of ranges) {

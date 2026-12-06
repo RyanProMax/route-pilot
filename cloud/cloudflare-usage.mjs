@@ -216,6 +216,27 @@ export function nextUsageUpdate(now) {
   const offset = 8 * 3_600_000;
   return (Math.floor((now + offset) / dayMs) + 1) * dayMs - offset;
 }
+// Keep at most three preceding, independently measured daily snapshots.
+export function retainUsageHistory(prior = [], previous, current, now) {
+  const slot = at => nextUsageUpdate(at) - dayMs;
+  const anchor = slot(now);
+  const cutoff = anchor - 3 * dayMs;
+  const latest = Number.isFinite(current?.at) ? slot(current.at) : anchor;
+  const byDay = new Map();
+  for (const report of [...(Array.isArray(prior) ? prior : []), previous]) {
+    if (!Number.isFinite(report?.at) || !Array.isArray(report.metrics)) continue;
+    const day = slot(report.at);
+    if (day >= latest || day < cutoff || report.at > now) continue;
+    const existing = byDay.get(day);
+    if (existing && existing.at >= report.at) continue;
+    const metrics = report.metrics.filter(m => typeof m.product === 'string' && typeof m.title === 'string' &&
+      typeof m.window === 'string' && Number.isFinite(m.used) && m.used >= 0 &&
+      Number.isFinite(m.limit) && m.limit > 0)
+      .map(({product,title,window,used,limit}) => ({product,title,window,used,limit}));
+    if (metrics.length) byDay.set(day, {at:report.at,metrics});
+  }
+  return [...byDay.values()].sort((a,b)=>b.at-a.at).slice(0,3);
+}
 function snapshotScope(env) {
   return env.CF_USAGE_PREVIEW_SCOPE || env.CF_USAGE_ACCOUNT_ID;
 }
@@ -245,7 +266,7 @@ export async function refreshCloudflareUsage(env, now, read = collectUsage) {
     if (report.status !== 'ready' || report.at !== now || report.at < slot ||
         [...required].some(key => !fresh.has(key))) throw Error('Incomplete Cloudflare snapshot');
     const written = await env.DB.prepare('UPDATE rp_cloudflare_usage SET payload=?,sampled_at=?,lease_until=0 WHERE scope=? AND slot=? AND lease_until=? RETURNING sampled_at')
-      .bind(JSON.stringify(report),report.at,scope,slot,lease).first();
+      .bind(JSON.stringify({...report,recent:retainUsageHistory(previous.recent,previous,report,now)}),report.at,scope,slot,lease).first();
     if (written?.sampled_at !== report.at) throw Error('Cloudflare snapshot write not confirmed');
     recent.delete(env);
   } catch (error) {

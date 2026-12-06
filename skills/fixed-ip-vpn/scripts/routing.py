@@ -2,7 +2,10 @@
 from copy import deepcopy
 
 PINNED = ['binance.com','binance.us','binance.org','binance.info','binance.vision','bnbstatic.com','binanceapi.com','ifconfig.me','ipify.org','icanhazip.com','ipinfo.io']
-DOMESTIC = ['qq.com','qpic.cn','qlogo.cn','weixin.com','wechat.com','weixin.qq.com','tenpay.com','gtimg.com','idqqimg.com','tencent.com','wechatpay.cn']
+DOMESTIC = ['qq.com','qpic.cn','qlogo.cn','weixin.com','wechat.com','weixin.qq.com','tenpay.com','gtimg.com','idqqimg.com','tencent.com','wechatpay.cn','duolingo.cn']
+# Keep the .com exceptions exact; other Duolingo hosts retain the imported policy.
+DIRECT_EXACT = ['duolingo.com','www.duolingo.com','zh-cn.duolingo.com','api.duolingo.com',
+                'api2.duolingo.com','ios-api-2.duolingo.com','android-api.duolingo.com','gs-loc-cn.apple.com']
 PRIVATE4 = ['127.0.0.0/8','10.0.0.0/8','172.16.0.0/12','192.168.0.0/16','169.254.0.0/16']
 PRIVATE6 = ['::1/128','fc00::/7','fe80::/10']
 BUILTIN = {'DIRECT','REJECT','REJECT-DROP','PASS'}
@@ -36,6 +39,7 @@ def rules(group, source=None):
     prefix += [f'IP-CIDR6,{ip},DIRECT,no-resolve' for ip in PRIVATE6]
     prefix += [f'DOMAIN-SUFFIX,{d},{group}' for d in INTERNATIONAL]
     prefix += [f'DOMAIN-SUFFIX,{d},DIRECT' for d in DOMESTIC]
+    prefix += [f'DOMAIN,{d},DIRECT' for d in DIRECT_EXACT]
     base=normalize(source,group) if source else [f'DOMAIN-SUFFIX,{d},DIRECT' for d in DOMESTIC]
     if not any(r.startswith('MATCH,') for r in base):base+=['MATCH,'+group]
     if sum(r.startswith('MATCH,') for r in base)!=1 or not base[-1].startswith('MATCH,'):

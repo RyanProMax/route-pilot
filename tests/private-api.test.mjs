@@ -1,3 +1,4 @@
+import {routeDownloads} from '../cloud/download-routing.mjs';
 import assert from 'node:assert/strict';
 import {database} from './d1.mjs';
 import {randomBytes,createCipheriv} from 'node:crypto';
@@ -30,7 +31,7 @@ function vergeName(header) {
     : params.get('filename')?.replace(/^"+|"+$/g, '');
 }
 
-test('subscription metadata survives Verge parsing without changing encrypted profiles or download behavior', async () => {
+test('subscription metadata survives Verge parsing without changing encrypted profiles or download headers', async () => {
   assert.notEqual(vergeName('attachment; filename="clash.yaml"'), 'clash.yaml');
   const {sql,env}=setup();
   try {
@@ -44,7 +45,7 @@ test('subscription metadata survives Verge parsing without changing encrypted pr
         const get=await privateAPI(req('/sub/'+token+'/'+file),env,100);
         const head=await privateAPI(req('/sub/'+token+'/'+file,{method:'HEAD'}),env,100);
         assert.equal(get.status,200);assert.equal(head.status,200);assert.equal(head.body,null);
-        assert.equal(await get.text(),body);
+        assert.equal(await get.text(),routeDownloads(file,body));
         const disposition=get.headers.get('content-disposition'), ext=file.split('.').at(-1);
         assert.match(disposition,/^[\x20-\x7e]+$/);assert(!disposition.includes('"'));assert(!disposition.includes('\\'));
         assert(disposition.startsWith(`attachment; filename=route-pilot.${ext}; filename*=UTF-8''`));
@@ -100,4 +101,33 @@ test('usage is idempotent, monotonic and rejects unbounded or malformed identiti
     assert.deepEqual(hostLoad({cpu_percent:5,memory_used:20,memory_total:100,disk_used:50,disk_total:200,load1:.1},ts,ts),{cpu:5,memory:20,disk:25,load1:.1});
     assert.equal(hostLoad({},ts,ts+151),null);
   } finally {sql.close();}
+});
+
+test('all credentials share Futu routing without replacing their selected proxy or node-only file', async () => {
+  const {sql,env}=setup();
+  try {
+    for (const [prefix, group] of [['d','Tokyo'],['e','Existing Proxy']]) {
+      const id=prefix.repeat(24), token=randomBytes(32).toString('base64url');
+      const old=['DOMAIN-SUFFIX,futunn.com,DIRECT','DOMAIN-SUFFIX,futu5.com,DIRECT','GEOIP,CN,DIRECT'];
+      const payload={
+        'clash.yaml':JSON.stringify({rules:[...old,'MATCH,'+group]}),
+        'rules.conf':'[Rule]\n'+[...old,'FINAL,'+group].join('\n')+'\n',
+        'shadowrocket.txt':'unchanged-node-only'
+      };
+      const row=await envelope(env,id,token,payload);
+      sql.prepare('INSERT INTO subscriptions(id,token_hash,ciphertext,iv,revoked,updated) VALUES(?,?,?,?,0,1)').run(id,row.token_hash,row.ciphertext,row.iv);
+      for (const kind of ['clash.yaml','rules.conf','shadowrocket.txt']) {
+        const response=await privateAPI(req('/sub/'+token+'/'+kind),env,100);
+        assert.equal(response.status,200);
+        const body=await response.text();
+        if (kind==='shadowrocket.txt') { assert.equal(body,payload[kind]); continue; }
+        for (const domain of ['futunn.com','futu5.com']) {
+          assert.ok(body.indexOf('DOMAIN-SUFFIX,'+domain+','+group)>=0);
+          assert.ok(body.indexOf('DOMAIN-SUFFIX,'+domain+','+group)<body.indexOf('GEOIP,CN,DIRECT'));
+          assert.ok(!body.includes('DOMAIN-SUFFIX,'+domain+',DIRECT'));
+        }
+      }
+      assert.equal(sql.prepare('SELECT ciphertext FROM subscriptions WHERE id=?').get(id).ciphertext,row.ciphertext);
+    }
+  } finally { sql.close(); }
 });

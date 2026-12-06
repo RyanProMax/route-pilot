@@ -3,17 +3,19 @@ import {
   App as AntApp,
   Button,
   ConfigProvider,
-  Drawer,
   Dropdown,
   Empty,
   Flex,
   Form,
+  type FormInstance,
   Input,
   Layout,
+  Radio,
   Select,
   Skeleton,
   Table,
   Tag,
+  theme,
   Tooltip,
 } from "antd";
 import { lazy, Suspense, useEffect, useMemo, useRef, useState } from "react";
@@ -23,7 +25,6 @@ import {
   Check,
   ChevronDown,
   Copy,
-  Ellipsis,
   KeyRound,
   LogOut,
   Plus,
@@ -41,22 +42,61 @@ import { pollVisible } from "./polling";
 import type { HostLoad } from "./load";
 import mark from "./assets/routepilot-mark.svg";
 import { LoginOptions } from "./login-options";
+import { RouteDrawer, useRouteDrawer, type DrawerEntry } from "./route-drawer";
 import "./status.css";
 import "./app.css";
 
+type SubscriptionAddresses = { clash: string; shadowrocket: string };
+type SubscriptionRead = { key: string; urls: SubscriptionAddresses } | { key: string; failed: true };
+const ADDRESS_REUSE_MS = 60_000;
+
+type CredentialForm = { label?: string; expiryMode: "permanent" | "deadline"; deadline?: string };
+function subscriptionURL(value: unknown, filename: "clash.yaml" | "shadowrocket.txt") {
+  if (typeof value !== "string") return null;
+  try {
+    const url = new URL(value);
+    if (url.origin !== location.origin || url.username || url.password || url.search || url.hash ||
+        !/^\/sub\/[A-Za-z0-9_-]{43}\/(clash\.yaml|shadowrocket\.txt)$/.test(url.pathname) ||
+        !url.pathname.endsWith("/" + filename)) return null;
+    return url.href;
+  } catch { return null; }
+}
+
+function localDateTime(seconds: number) {
+  const date=new Date(seconds*1000);
+  return new Date(date.getTime()-date.getTimezoneOffset()*60000).toISOString().slice(0,16);
+}
+
+function ExpiryFields({form}: {form:FormInstance<CredentialForm>}) {
+  const mode = Form.useWatch("expiryMode",form);
+  const { token } = theme.useToken();
+  return <>
+    <Form.Item name="expiryMode" label="有效期" initialValue="permanent">
+      <Radio.Group className="choice-buttons" optionType="button" buttonStyle="solid" options={[{value:"permanent",label:"永久"},{value:"deadline",label:"自定义"}]} />
+    </Form.Item>
+    {mode === "deadline" && <Form.Item name="deadline" label="到期时间" rules={[{
+      validator:(_, value) => value && new Date(value).getTime() >= Date.now()+60000
+        ? Promise.resolve() : Promise.reject(new Error("请选择至少一分钟后的到期时间")),
+    }]}><Input className="credential-deadline" type="datetime-local" style={{ height: token.controlHeight }} /></Form.Item>}
+  </>;
+}
+const formExpiry = (values:CredentialForm) =>
+  values.expiryMode === "deadline" ? Math.floor(new Date(values.deadline!).getTime()/1000) : null;
+
 type Page = "overview" | "credentials" | "activity" | "cloudflare";
 const CloudflareUsage = lazy(() => import("./cloudflare-usage").then(m => ({default:m.CloudflareUsage})));
-type DeviceUsage = { id: string; label: string; client: string; uplink: number; downlink: number };
+const clientLabels = { shadowrocket: "Shadowrocket", clash: "Clash Verge" } as const;
+type ClientUsage = { client: keyof typeof clientLabels; at: number | null; uplink: number | null; downlink: number | null; gaps: number };
 type Credential = {
-  members?: Credential[];
-  devices?: DeviceUsage[];
-  usedDevices?: number;
+  clientUsage?: ClientUsage[];
   id: string;
   label: string;
   client: string;
   created: number;
   updated: number;
   revoked: boolean;
+  expires_at?: number | null;
+  expired?: boolean;
   online: boolean | null;
   has_subscription: boolean;
   download_revoked: boolean;
@@ -93,6 +133,14 @@ type ConsoleData = {
   jobs: Job[];
   events: Event[];
 };
+function addressVersion(data: ConsoleData | null, id: string, now: number) {
+  const row = data?.credentials.find(item => item.id === id);
+  if (data?.account.role !== "admin" || !row?.has_subscription || row.revoked || row.download_revoked ||
+      row.expired || (row.expires_at && now >= row.expires_at)) return "";
+  const job = data.jobs.find(item => item.device_id === id && ["rotate", "publish"].includes(item.action));
+  if (job?.state === "queued" || job?.state === "running") return "";
+  return JSON.stringify([data.account.email, id, row.updated, row.expires_at, job?.id, job?.state]);
+}
 const titles: Record<Page, string> = {
   overview: "运行概览",
   credentials: "凭证管理",
@@ -102,10 +150,12 @@ const titles: Record<Page, string> = {
 const actionNames: Record<string, string> = {
   create: "创建凭证",
   rename: "修改名称",
-  revoke: "撤销凭证",
+  revoke: "停用凭证",
+  delete: "删除凭证",
   rotate: "重置订阅地址",
   publish: "生成订阅",
   access: "查看订阅",
+  set_expiry: "设置有效期",
 };
 const stateNames: Record<string, string> = {
   queued: "等待执行",
@@ -153,7 +203,8 @@ const requestId = () => crypto.randomUUID().replaceAll("-", "");
 const msg: Record<string, string> = {
   "Name already exists": "这个名称已被使用",
   "Operation in progress": "该凭证有未完成的操作",
-  "Credential unavailable": "凭证不存在或已撤销",
+  "Credential unavailable": "凭证不存在或已失效",
+  "Invalid expiry": "请选择至少一分钟后的到期时间",
   "Control agent unavailable": "节点尚未连接管理服务",
   "Operation conflict": "操作冲突，请刷新后重试",
   "Publish subscription first": "请先生成订阅地址",
@@ -207,19 +258,36 @@ function RoutePilotApp({ initial, startup, initialAuth, light, toggleTheme }: { 
     [error, setError] = useState(""),
     [busy, setBusy] = useState(false);
   const [search, setSearch] = useState(""),
-    [filter, setFilter] = useState("all"),
-    [formOpen, setFormOpen] = useState(false),
-    [editing, setEditing] = useState<Credential | null>(null);
-  const [form] = Form.useForm(),
+    [filter, setFilter] = useState("all");
+  const [manageForm] = Form.useForm<CredentialForm>();
+  const [form] = Form.useForm<CredentialForm>(),
     [saving, setSaving] = useState(false),
-    [access, setAccess] = useState<{
-      row: Credential;
-      urls: Record<string, string> | null;
-    } | null>(null),
+    [accessResult, setAccessResult] = useState<SubscriptionRead | null>(null),
+    [accessAttempt, setAccessAttempt] = useState(0),
     [copyKey, setCopyKey] = useState("");
   const [revision, setRevision] = useState(0);
   const [now, setNow] = useState(() => Date.now() / 1000);
-  const alive = useRef(true);
+  const { entry: drawer, openDrawer, closeDrawer, resetDrawer, skipExitMotion } =
+    useRouteDrawer(auth === true, !saving);
+  const initializedForm = useRef<DrawerEntry | null>(null);
+  const lastFormEdit = useRef<Credential | null>(null);
+  const lastFormKind = useRef<"create" | "rename">("create");
+  const formOpen = drawer?.kind === "create" || drawer?.kind === "rename";
+  const formKind = !drawer || drawer.kind === "subscription" ? lastFormKind.current : drawer.kind;
+  const currentEdit = drawer?.kind === "rename" ? data?.credentials.find(row => row.id === drawer.id) : null;
+  const editing = formOpen ? currentEdit : lastFormEdit.current;
+  const accessId = drawer?.kind === "subscription" ? drawer.id : null;
+  const accessRow = data?.credentials.find(row => row.id === accessId);
+  const access = accessRow ? { row: accessRow } : null;
+  const accessExpired = Boolean(accessRow?.expired || accessRow?.expires_at && now>=accessRow.expires_at);
+  const canAccess = Boolean(accessRow?.has_subscription && !accessRow.revoked && !accessRow.download_revoked && !accessExpired);
+  const version = accessId ? addressVersion(data, accessId, now) : "";
+  const accessKey = version ? JSON.stringify([version, accessAttempt]) : "";
+  const addressCache = useRef<{ id: string; version: string; urls: SubscriptionAddresses; until: number } | null>(null);
+  const currentAccessResult = accessResult?.key === accessKey ? accessResult : null;
+  const addresses = currentAccessResult && "urls" in currentAccessResult ? currentAccessResult.urls : null;
+  const addressError = currentAccessResult && "failed" in currentAccessResult;
+  const deadline = accessRow?.expires_at;
   const [loginError, setLoginError] = useState(() => {
     const value = new URLSearchParams(location.search).get("login");
     return (
@@ -240,9 +308,10 @@ function RoutePilotApp({ initial, startup, initialAuth, light, toggleTheme }: { 
   const confirmation = useRef<ReturnType<typeof modal.confirm> | null>(null);
   function forgetSession(prompt = false) {
     sessionEpoch.current++;
+    addressCache.current = null;
     if (wasAuthenticated.current && formOpen) form.resetFields();
     wasAuthenticated.current = false;
-    setAuth(false); setData(null); setAccess(null); setFormOpen(false); setEditing(null);
+    setAuth(false); setData(null); resetDrawer(); setAccessResult(null);
     setSearch(""); setFilter("all"); setCopyKey("");
     confirmation.current?.destroy(); confirmation.current = null;
     setPage("overview"); history.replaceState(null, "", "/");
@@ -257,12 +326,6 @@ function RoutePilotApp({ initial, startup, initialAuth, light, toggleTheme }: { 
       clearInterval(timer);
       window.removeEventListener('online', update); window.removeEventListener('offline', update);
       document.removeEventListener('visibilitychange', update);
-    };
-  }, []);
-  useEffect(() => {
-    alive.current = true;
-    return () => {
-      alive.current = false;
     };
   }, []);
   useEffect(() => {
@@ -315,20 +378,22 @@ function RoutePilotApp({ initial, startup, initialAuth, light, toggleTheme }: { 
     setData(next); setAuth(true); setError(""); setLoginOpen(false);
     return next.jobs.some((job: Job) => ["queued", "running"].includes(job.state)) ? 5000 : 30000;
   }, { onError: () => setError("暂时无法读取管理数据，请稍后重试") }), [revision]);
-  async function api(path: string, body?: unknown) {
+  async function api(path: string, body?: unknown, signal?: AbortSignal) {
     const epoch = sessionEpoch.current;
     const r = await fetch(path, {
       method: "POST",
       cache: "no-store",
+      signal,
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(body ?? {}),
     });
+    if (signal?.aborted || epoch !== sessionEpoch.current) throw Error("登录状态已变化");
     if (r.status === 401 || r.status === 403) {
       forgetSession(true);
       throw Error("登录已过期，请重新登录");
     }
     const next = await r.json();
-    if (epoch !== sessionEpoch.current) throw Error("登录状态已变化");
+    if (signal?.aborted || epoch !== sessionEpoch.current) throw Error("登录状态已变化");
     if (!r.ok) throw Error(msg[next.error] ?? "操作未完成，请重试");
     return next;
   }
@@ -390,24 +455,32 @@ function RoutePilotApp({ initial, startup, initialAuth, light, toggleTheme }: { 
     );
   }
   function openForm(row: Credential | null) {
-    setEditing(row);
-    form.setFieldsValue({
-      label: row?.label ?? "",
-      client: row?.client ?? "clash",
-    });
-    setFormOpen(true);
+    openDrawer(row ? { kind: "rename", id: row.id } : { kind: "create" });
   }
-  async function submit(values: { label: string; client: string }) {
+  useEffect(() => {
+    if (!formOpen) {
+      initializedForm.current = null;
+      return;
+    }
+    if (drawer === initializedForm.current || (formKind !== "create" && !currentEdit)) return;
+    initializedForm.current = drawer;
+    lastFormEdit.current = currentEdit ?? null;
+    lastFormKind.current = formKind;
+    form.resetFields();
+    form.setFieldsValue({label:currentEdit?.label ?? "",expiryMode:currentEdit?.expires_at ? "deadline" : "permanent",
+      deadline:currentEdit?.expires_at ? localDateTime(currentEdit.expires_at) : undefined});
+  }, [drawer, formOpen, formKind, currentEdit, form]);
+  async function submit(values: CredentialForm) {
     setSaving(true);
     try {
       await api("/private/credentials", {
         requestId: requestId(),
-        action: editing ? "rename" : "create",
+        action: formKind,
         deviceId: editing?.id,
-        ...values,
-        label: values.label.trim(),
+        label: values.label?.trim(),
+        ...(formKind === "create" ? {expiresAt:formExpiry(values)} : {}),
       });
-      setFormOpen(false);
+      closeDrawer(drawer);
       setRevision((x) => x + 1);
       message.success("已提交，等待节点执行");
     } catch (e) {
@@ -416,10 +489,26 @@ function RoutePilotApp({ initial, startup, initialAuth, light, toggleTheme }: { 
       setSaving(false);
     }
   }
+  useEffect(() => {
+    if (!accessId) return;
+    manageForm.setFieldsValue({expiryMode:deadline ? "deadline" : "permanent",deadline:deadline ? localDateTime(deadline) : undefined});
+  }, [accessId,deadline,manageForm]);
+  async function saveExpiry(values:CredentialForm) {
+    if (!accessId) return;
+    setSaving(true);
+    try {
+      await api("/private/credentials", {requestId:requestId(),action:"set_expiry",deviceId:accessId,expiresAt:formExpiry(values)});
+      if (addressCache.current?.id === accessId) addressCache.current = null;
+      setRevision(x=>x+1);
+      message.success("已提交");
+    } catch (e) {
+      message.error((e as Error).message);
+    } finally {setSaving(false);}
+  }
   function operation(row: Credential, action: string) {
     const details: Record<string, string> = {
-      revoke:
-        "订阅下载会立即停用，节点执行完成后，已导入的配置也将失效。应用变更时，其他连接可能短暂重连。",
+      revoke: "停用后无法恢复，订阅地址和已导入的配置都将失效。",
+      delete: "删除后无法恢复，订阅地址和已导入的配置都将失效。",
       rotate:
         "旧订阅地址将在执行完成后失效，需要在客户端更新订阅地址。已导入的节点仍可连接。",
       publish: "为当前凭证生成客户端订阅，保留已有节点身份。",
@@ -432,16 +521,27 @@ function RoutePilotApp({ initial, startup, initialAuth, light, toggleTheme }: { 
           <p>{details[action]}</p>
         </>
       ),
-      okText: action === "revoke" ? "确认撤销" : "确认",
+      okText: action === "delete" ? "确认删除" : action === "revoke" ? "确认停用" : "确认",
       cancelText: "取消",
-      okButtonProps: { danger: action === "revoke" },
+      okButtonProps: { danger: action === "revoke" || action === "delete" },
       async onOk() {
         try {
-          await api("/private/credentials", {
-            requestId: requestId(),
-            action,
-            deviceId: row.id,
-          });
+          const id = requestId();
+          await api("/private/credentials", { requestId: id, action, deviceId: row.id });
+          if (addressCache.current?.id === row.id) addressCache.current = null;
+          if (action === "rotate" || action === "publish") {
+            setAccessResult(null);
+            setData(current => current && {...current, jobs: [{ id, action, device_id: row.id,
+              state: "queued", created: Math.floor(Date.now() / 1000), finished: null, error: null, payload: {} },
+              ...current.jobs.filter(job => job.id !== id)]});
+          }
+          if (action === "delete") closeDrawer(drawer);
+          if (action === "revoke" || action === "delete") {
+            // The server disables downloads when the job is accepted, before the list polls.
+            setData(current => current && {...current, credentials: current.credentials.map(item =>
+              item.id === row.id ? {...item, download_revoked: true} : item)});
+            setAccessResult(null);
+          }
           setRevision((x) => x + 1);
           message.success("操作已提交");
         } catch (e) {
@@ -451,19 +551,39 @@ function RoutePilotApp({ initial, startup, initialAuth, light, toggleTheme }: { 
       },
     });
   }
-  async function showAccess(row: Credential) {
-    setAccess({ row, urls: null });
-    try {
-      const r = await api("/private/credentials/" + row.id + "/access");
-      if (alive.current)
-        setAccess((current) =>
-          current?.row.id === row.id ? { row, urls: r.urls } : current,
-        );
-    } catch (e) {
-      setAccess(null);
-      message.error((e as Error).message);
-    }
+  function showAccess(row: Credential) {
+    openDrawer({ kind: "subscription", id: row.id });
   }
+  useEffect(() => {
+    const cached = addressCache.current;
+    if (cached && (auth !== true || Date.now() >= cached.until ||
+        addressVersion(data, cached.id, Date.now() / 1000) !== cached.version)) addressCache.current = null;
+  }, [auth, data, now]);
+  useEffect(() => {
+    setCopyKey("");
+    const cached = addressCache.current;
+    if (auth !== true || !accessId || !version) { setAccessResult(null); return; }
+    if (cached?.id === accessId && cached.version === version && Date.now() < cached.until) {
+      setAccessResult({ key: accessKey, urls: cached.urls });
+      return;
+    }
+    setAccessResult(null);
+    const request = new AbortController();
+    // Only ask for the selected credential; the list never contains bearer URLs.
+    void api("/private/credentials/" + accessId + "/access", undefined, request.signal).then(result => {
+      const clash = subscriptionURL(result?.urls?.["clash.yaml"], "clash.yaml");
+      const shadowrocket = subscriptionURL(result?.urls?.["shadowrocket.txt"], "shadowrocket.txt");
+      if (!clash || !shadowrocket) throw Error();
+      if (!request.signal.aborted) {
+        const urls = { clash, shadowrocket };
+        addressCache.current = { id: accessId, version, urls, until: Date.now() + ADDRESS_REUSE_MS };
+        setAccessResult({ key: accessKey, urls });
+      }
+    }).catch(() => {
+      if (!request.signal.aborted) setAccessResult({ key: accessKey, failed: true });
+    });
+    return () => request.abort();
+  }, [accessId, auth, version, accessKey]);
   async function copy(name: string, url: string) {
     try {
       await navigator.clipboard.writeText(url);
@@ -477,7 +597,9 @@ function RoutePilotApp({ initial, startup, initialAuth, light, toggleTheme }: { 
   const jobFor = (id: string) => data?.jobs.find((j) => j.device_id === id);
   const pending = (id: string) =>
     ["queued", "running"].includes(jobFor(id)?.state ?? "");
+  const isExpired = (row:Credential) => Boolean(row.expired || row.expires_at && now>=row.expires_at);
   function status(row: Credential) {
+    if (isExpired(row)) return <Tag>已到期</Tag>;
     const job = jobFor(row.id);
     if (pending(row.id))
       return (
@@ -491,69 +613,22 @@ function RoutePilotApp({ initial, startup, initialAuth, light, toggleTheme }: { 
           <Tag color="error">操作失败</Tag>
         </Tooltip>
       );
-    if (row.revoked) return <Tag>已撤销</Tag>;
+    if (row.revoked) return <Tag>已停用</Tag>;
     if (row.download_revoked) return <Tag color="warning">订阅已停用</Tag>;
     return <Tag color="success">有效</Tag>;
   }
-  const originals = data?.credentials ?? [];
-  const ids = document.getElementById("root")?.dataset.credentialGroup?.split(",") ?? [];
-  const members = originals.filter(row => ids.includes(row.id) && !row.revoked && !row.download_revoked && !pending(row.id) && jobFor(row.id)?.state !== "failed");
-  const measured = members.filter(row => row.at != null);
-  const sum = (key: "uplink" | "downlink" | "gaps") => measured.reduce((total,row) => total + (row[key] ?? 0), 0);
-  const canGroup = ids.length === 2 && members.length === 2;
-  const grouped: Credential[] = canGroup ? [{
-    ...members[0], id:"group-ryan", label:"Ryan", has_subscription:false, members,
-    created:Math.min(...members.map(row=>row.created)), at:measured.length ? Math.max(...measured.map(row=>row.at!)) : null,
-    uplink:sum("uplink"),downlink:sum("downlink"),gaps:sum("gaps"),
-  }, ...originals.filter(row=>!members.includes(row))] : originals;
-  const rows = grouped.filter(
+  const rows = (data?.credentials ?? []).filter(
     (r) =>
-      (!search || [r.label, ...(r.members ?? []).map(member=>member.label)].some(label=>label.toLowerCase().includes(search.toLowerCase()))) &&
+      (!search || r.label.toLowerCase().includes(search.toLowerCase())) &&
       (filter === "all" ||
-        (filter === "active" && !r.revoked) ||
-        (filter === "revoked" && r.revoked)),
+        (filter === "active" && !r.revoked && !isExpired(r)) ||
+        (filter === "expired" && isExpired(r)) || (filter === "revoked" && r.revoked && !isExpired(r))),
   );
-  const hasDevices = rows.some(row => Boolean(row.members?.length || row.devices?.length));
-  function credentialActions(r:Credential) {
-    return (<Flex gap={4} justify="flex-end" onClick={(e) => e.stopPropagation()}>
-          <Button
-            type="text"
-            size="small"
-            disabled={r.revoked || pending(r.id)}
-            onClick={() =>
-              r.has_subscription && !r.download_revoked
-                ? void showAccess(r)
-                : operation(r, "publish")
-            }
-          >
-            {r.has_subscription ? "订阅地址" : "生成订阅"}
-          </Button>
-          <Dropdown
-            trigger={["click"]}
-            menu={{
-              items: [
-                { key: "rename", label: "修改名称" },
-                {
-                  key: "rotate",
-                  label: "重置订阅地址",
-                  disabled: !r.has_subscription,
-                },
-                { type: "divider" },
-                { key: "revoke", label: "撤销凭证", danger: true },
-              ],
-              onClick: (x) =>
-                x.key === "rename" ? openForm(r) : operation(r, x.key),
-            }}
-          >
-            <Button
-              type="text"
-              size="small"
-              aria-label={"管理 " + r.label}
-              disabled={r.revoked || pending(r.id)}
-              icon={<Ellipsis size={18} />}
-            />
-          </Dropdown>
-        </Flex>);
+  const hasClientUsage = rows.some(row => Boolean(row.clientUsage?.length));
+  function credentialActions(row:Credential) {
+    return <Flex justify="flex-end" onClick={event=>event.stopPropagation()}>
+      <Button type="text" size="small" aria-label={"管理 "+row.label} onClick={()=>showAccess(row)}>管理</Button>
+    </Flex>;
   }
   const columns = [
     {
@@ -566,11 +641,7 @@ function RoutePilotApp({ initial, startup, initialAuth, light, toggleTheme }: { 
           </span>
           <div>
             <strong>{r.label}</strong>
-            <small>
-              {r.members ? r.members.length + " 个原凭证" : r.usedDevices == null
-                ? (r.client === "clash" ? "Clash Verge" : "Shadowrocket")
-                : `本月 ${r.usedDevices} 台设备使用`}
-            </small>
+            {!r.clientUsage && r.client !== "pair" && <small>{clientLabels[r.client === "clash" ? "clash" : "shadowrocket"]}</small>}
           </div>
         </div>
       ),
@@ -600,29 +671,33 @@ function RoutePilotApp({ initial, startup, initialAuth, light, toggleTheme }: { 
         </Tooltip>
       ),
     },
+    { title:"有效期", key:"expiry", width:150, render:(_:unknown,r:Credential) => r.expires_at ? time(r.expires_at) : "永久" },
     { title: "创建时间", dataIndex: "created", width: 150, render: time },
     {
       title: "",
       key: "action",
       width: 150,
-      render: (_: unknown, r: Credential) => r.members ? null : credentialActions(r),
+      render: (_: unknown, r: Credential) => credentialActions(r),
     },
   ];
-  const subscriptionField = (key:string, name:string, url:string) => (
+  const subscriptionField = (key:string, name:string, url:string | null) => (
     <section key={key}>
       <h4>{name}</h4>
       <div className="subscription-address">
-        <Input.TextArea value={url} readOnly autoSize={{minRows:2,maxRows:3}} aria-label={name + "订阅地址"} />
+        <Input.TextArea value={url ?? ""} readOnly disabled={!url} autoSize={{minRows:2,maxRows:3}} aria-label={name + "订阅地址"} />
         <Tooltip title={copyKey === key ? "已复制" : "复制地址"}>
           <Button type="text" icon={copyKey === key ? <Check size={15}/> : <Copy size={15}/>}
-            onClick={() => void copy(key,url)} aria-label={"复制" + name + "地址"} />
+            disabled={!url} onClick={() => url && void copy(key,url)} aria-label={"复制" + name + "地址"} />
         </Tooltip>
       </div>
     </section>
   );
-  function fullShadowrocketURL(legacy:string) {
+  function fullShadowrocketURL(legacy:string, label:string) {
     const url = new URL(legacy);
-    url.pathname=url.pathname.replace(/^\/sub\/([A-Za-z0-9_-]{43})\/shadowrocket\.txt$/, "/profile/$1/shadowrocket.conf");
+    const name = label.normalize("NFC").replace(/[^\p{L}\p{M}\p{N} _.'()-]/gu, "_")
+      .replace(/^[. ]+|[. ]+$/g, "").replace(/ +/g, "-");
+    const filename = name ? "Route-Pilot-" + name + ".conf" : "Route-Pilot.conf";
+    url.pathname=url.pathname.replace(/^\/sub\/([A-Za-z0-9_-]{43})\/shadowrocket\.txt$/, (_, token) => "/profile/" + token + "/" + encodeURIComponent(filename));
     return url.toString();
   }
   const isAdmin = auth === true;
@@ -725,7 +800,8 @@ function RoutePilotApp({ initial, startup, initialAuth, light, toggleTheme }: { 
                       options={[
                         { value: "all", label: "全部状态" },
                         { value: "active", label: "有效凭证" },
-                        { value: "revoked", label: "已撤销" },
+                        { value: "expired", label: "已到期" },
+                        { value: "revoked", label: "已停用" },
                       ]}
                     />
                     <span>{rows.length} 个凭证</span>
@@ -734,24 +810,21 @@ function RoutePilotApp({ initial, startup, initialAuth, light, toggleTheme }: { 
                     rowKey="id"
                     columns={columns}
                     dataSource={rows}
-                    rowClassName={(row) => (row.members?.length || row.devices?.length) ? "credential-expandable-row" : ""}
-                    expandable={hasDevices ? {
+                    rowClassName={row => row.clientUsage?.length ? "credential-expandable-row" : ""}
+                    expandable={hasClientUsage ? {
                       expandRowByClick: true,
-                      rowExpandable: row => Boolean(row.members?.length || row.devices?.length),
+                      rowExpandable: row => Boolean(row.clientUsage?.length),
                       expandedRowRender: row => <div className="device-usage-details">
-                        <div className="device-usage-grid device-usage-head"><span>{row.members ? "原凭证" : "设备"}</span><span>上行</span><span>下行</span><span>本月合计</span></div>
-                        {row.members?.map(member => <div className="device-usage-grid" key={member.id}>
-                          <span><strong>{member.label}</strong><small>{member.client === "clash" ? "Clash Verge" : "Shadowrocket"}</small>{credentialActions(member)}</span>
-                          <span>{member.at ? bytes(member.uplink) : "—"}</span><span>{member.at ? bytes(member.downlink) : "—"}</span>
-                          <span title={member.gaps ? "重启前存在未采样区间" : undefined}>{member.at ? bytes((member.uplink ?? 0) + (member.downlink ?? 0)) : "—"}{member.gaps ? " *" : ""}</span>
-                        </div>)}
-                        {row.devices?.map(device => <div className="device-usage-grid" key={device.id}>
-                          <span><strong>{device.label}</strong><small>{device.client === "clash" ? "Clash Verge" : "Shadowrocket"}</small></span>
-                          <span>{bytes(device.uplink)}</span><span>{bytes(device.downlink)}</span><span>{bytes(device.uplink + device.downlink)}</span>
+                        <div className="device-usage-grid device-usage-head"><span>客户端</span><span>上行</span><span>下行</span><span>本月合计</span></div>
+                        {row.clientUsage?.map(usage => <div className="device-usage-grid" key={usage.client}>
+                          <strong>{clientLabels[usage.client]}</strong>
+                          <span>{usage.at != null ? bytes(usage.uplink) : "—"}</span>
+                          <span>{usage.at != null ? bytes(usage.downlink) : "—"}</span>
+                          <span title={usage.gaps ? "重启前存在未采样区间" : undefined}>{usage.at != null ? bytes((usage.uplink ?? 0) + (usage.downlink ?? 0)) : "—"}{usage.gaps ? " *" : ""}</span>
                         </div>)}
                       </div>,
                     } : undefined}
-                    scroll={{ x: 780 }}
+                    scroll={{ x: 910 }}
                     pagination={{
                       pageSize: 10,
                       hideOnSinglePage: true,
@@ -855,15 +928,15 @@ function RoutePilotApp({ initial, startup, initialAuth, light, toggleTheme }: { 
           )}
         </main>}
       </Layout>
-      <Drawer
-        title={editing ? "修改凭证名称" : "创建凭证"}
-        open={isAdmin && formOpen}
-        onClose={() => !saving && setFormOpen(false)}
+      <RouteDrawer
+        title={formKind === "rename" ? "修改凭证名称" : "创建凭证"}
+        open={isAdmin && formOpen && (formKind === "create" || !!currentEdit)}
+        onClose={() => !saving && closeDrawer()}
+        skipExitMotion={skipExitMotion}
         size={440}
-        destroyOnHidden
         footer={
-          <Flex justify="flex-end" gap={10}>
-            <Button disabled={saving} onClick={() => setFormOpen(false)}>
+          <div className="credential-drawer-footer">
+            <Button disabled={saving} onClick={() => closeDrawer()}>
               取消
             </Button>
             <Button
@@ -871,16 +944,11 @@ function RoutePilotApp({ initial, startup, initialAuth, light, toggleTheme }: { 
               loading={saving}
               onClick={() => form.submit()}
             >
-              {editing ? "保存" : "创建凭证"}
+              {formKind === "create" ? "创建凭证" : "保存"}
             </Button>
-          </Flex>
+          </div>
         }
       >
-        <p className="drawer-description">
-          {editing
-            ? "名称仅用于识别，不会改变节点身份。"
-            : "每个凭证拥有独立的节点身份与用量统计，可供多台设备共用。"}
-        </p>
         <Form form={form} layout="vertical" onFinish={submit}>
           <Form.Item
             name="label"
@@ -891,66 +959,50 @@ function RoutePilotApp({ initial, startup, initialAuth, light, toggleTheme }: { 
             ]}
           >
             <Input
-              placeholder="例如：我的 Mac"
+              placeholder="输入凭证名称"
               maxLength={80}
               autoComplete="off"
             />
           </Form.Item>
-          {!editing && (
-            <Form.Item name="client" label="主要客户端">
-              <Select
-                options={[
-                  { value: "clash", label: "Clash Verge" },
-                  { value: "shadowrocket", label: "Shadowrocket" },
-                ]}
-              />
-            </Form.Item>
-          )}
-          <Alert
-            type="info"
-            showIcon
-            title={
-              editing
-                ? "提交后由节点同步名称"
-                : "创建后提供两种客户端的订阅地址。节点应用配置时，现有连接可能短暂重连。"
-            }
-          />
+          {formKind === "create" && <ExpiryFields form={form}/>}
         </Form>
-      </Drawer>
-      <Drawer
-        title="订阅地址"
+      </RouteDrawer>
+      <RouteDrawer
+        title={access?.row.label ?? "管理凭证"}
         open={isAdmin && !!access}
-        onClose={() => setAccess(null)}
+        onClose={() => !saving && closeDrawer()}
+        skipExitMotion={skipExitMotion}
+        rootClassName="subscription-drawer"
         size={520}
-        destroyOnHidden
+        footer={access && <div className="credential-drawer-footer credential-drawer-footer--manage">
+          {(!access.row.clientUsage || access.row.client === "pair") && <>
+            <Button disabled={saving || access.row.revoked || accessExpired || pending(access.row.id)} onClick={()=>openForm(access.row)}>改名</Button>
+            <Button disabled={saving || !canAccess || pending(access.row.id)} onClick={()=>operation(access.row,"rotate")}>重置地址</Button>
+          </>}
+          <Button danger disabled={saving || access.row.revoked || accessExpired || pending(access.row.id)} onClick={()=>operation(access.row,"revoke")}>停用</Button>
+          <Button danger disabled={saving || pending(access.row.id)} onClick={()=>operation(access.row,"delete")}>删除</Button>
+          {!access.row.revoked && !accessExpired && <Button type="primary" loading={saving} disabled={pending(access.row.id)} onClick={()=>manageForm.submit()}>保存</Button>}
+        </div>}
       >
-        {access && (
-          <>
-            <div className="access-heading">
-              <span className="credential-icon">
-                <KeyRound size={21} />
-              </span>
-              <div>
-                <h3>{access.row.label}</h3>
-                <p>选择客户端，复制地址导入订阅。</p>
-              </div>
-            </div>
-            {!access.urls ? (
-              <Skeleton active />
-            ) : (
-              <div className="subscription-links">
-                {subscriptionField("clash.yaml", "Clash Verge", access.urls["clash.yaml"])}
-                {subscriptionField("shadowrocket.conf", "Shadowrocket", fullShadowrocketURL(access.urls["shadowrocket.txt"]))}
-              </div>
-            )}
-            <Alert
-              type="warning"
-              showIcon
-              title="持有订阅地址即可使用此凭证，请勿公开分享。"
-            />
-          </>
-        )}
-      </Drawer>
+        {access && <>
+          <section className="credential-drawer-section" aria-label="订阅地址">
+            <h3>订阅地址</h3>
+            {canAccess ?
+              <>
+                <div className="subscription-links" aria-busy={!addresses && !addressError}>
+                  {subscriptionField("clash.yaml", "Clash Verge", addresses?.clash ?? null)}
+                  {subscriptionField("shadowrocket.conf", "Shadowrocket", addresses ? fullShadowrocketURL(addresses.shadowrocket, access.row.label) : null)}
+                </div>
+                {addressError && <Button onClick={() => setAccessAttempt(n => n + 1)}>重试读取地址</Button>}
+              </>
+            : access.row.revoked || accessExpired || access.row.download_revoked ? status(access.row)
+              : <Button disabled={pending(access.row.id) || Boolean(access.row.clientUsage && access.row.client !== "pair")} onClick={()=>operation(access.row,"publish")}>生成订阅</Button>}
+          </section>
+          <Form form={manageForm} layout="vertical" onFinish={saveExpiry} disabled={access.row.revoked || accessExpired || pending(access.row.id)}>
+            <ExpiryFields form={manageForm}/>
+          </Form>
+        </>}
+      </RouteDrawer>
     </Layout>
   );
 }
@@ -964,7 +1016,7 @@ function ThemedApp({ initial, startup, initialAuth }: { initial: InitialData; st
     document.querySelector('meta[name="theme-color"]')?.setAttribute('content', next === 'light' ? '#ffffff' : '#000000');
     setLight(!light);
   }
-  return <ConfigProvider theme={theme} locale={zhCN}>
+  return <ConfigProvider theme={theme} locale={zhCN} tag={{ variant: "outlined" }}>
       <AntApp><RoutePilotApp initial={initial} startup={startup} initialAuth={initialAuth} light={light} toggleTheme={toggleTheme} /></AntApp>
     </ConfigProvider>;
 }

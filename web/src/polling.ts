@@ -11,7 +11,7 @@ export function pollVisible(task: (signal: AbortSignal) => Promise<number | fals
   let timer: ReturnType<typeof setTimeout> | undefined;
   let active: AbortController | null = null;
   let deadline: ReturnType<typeof setTimeout> | undefined;
-  let startedAt = -Infinity;
+  let startedAt = -Infinity, retryAt = -Infinity;
   const available = () => !document.hidden && navigator.onLine;
   function cancel() {
     clearTimeout(timer); clearTimeout(deadline); timer = undefined;
@@ -24,11 +24,14 @@ export function pollVisible(task: (signal: AbortSignal) => Promise<number | fals
   async function run() {
     if (stopped || !available() || active) return;
     clearTimeout(timer); timer = undefined;
+    const remaining = retryAt - Date.now();
+    if (remaining > 0) { schedule(remaining); return; }
     const controller = new AbortController();
     active = controller; startedAt = Date.now();
     deadline = setTimeout(() => {
       if (active !== controller) return;
       controller.abort(); active = null;
+      retryAt = Date.now() + retry;
       onError?.(); schedule(retry);
     }, 15_000);
     let delay: number | false = interval;
@@ -37,6 +40,7 @@ export function pollVisible(task: (signal: AbortSignal) => Promise<number | fals
       if (next !== undefined) delay = next;
     } catch {
       if (active === controller && !controller.signal.aborted) {
+        retryAt = Date.now() + retry;
         onError?.(); delay = retry;
       }
     } finally {

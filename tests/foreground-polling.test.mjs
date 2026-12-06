@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { pollVisible } from '../web/src/polling.ts';
+import { readStatus } from '../web/src/data.ts';
 
 const settle = () => new Promise(resolve => setImmediate(resolve));
 function browser(t) {
@@ -45,4 +46,25 @@ test('failures retry quietly, initial delay is respected, false stops regular po
   tick(5000);win.dispatchEvent(new Event('focus'));await settle();assert.equal(calls,1);assert.equal(errors,1);
   tick(15000);await settle();assert.equal(calls,2);tick(60000);assert.equal(calls,2);
   win.dispatchEvent(new Event('pageshow'));await settle();assert.equal(calls,3);
+});
+
+test('status 503 does not request each range or bypass the retry cooldown on focus', async t => {
+  const {tick,win,doc,cleanup}=browser(t);
+  const requests=[];
+  t.mock.method(globalThis,'fetch',async path=>{
+    requests.push(path);
+    return new Response(null,{status:503});
+  });
+  const stop=pollVisible(async signal=>{await readStatus('tokyo',signal);},{retry:60_000});
+  cleanup(stop);
+  await settle();
+  const count = () => requests.filter(path => path.startsWith('/status/')).length;
+  assert.deepEqual(requests.filter(path=>path.startsWith('/status/')), ['/status/tokyo/all.json']);
+  tick(15_000);
+  win.dispatchEvent(new Event('focus'));
+  doc.hidden=true; doc.dispatchEvent(new Event('visibilitychange'));
+  doc.hidden=false; doc.dispatchEvent(new Event('visibilitychange'));
+  await settle(); assert.equal(count(),1);
+  tick(44_999); await settle(); assert.equal(count(),1);
+  tick(1); await settle(); assert.equal(count(),2);
 });

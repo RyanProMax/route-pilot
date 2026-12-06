@@ -44,3 +44,17 @@ class AccountingTests(unittest.TestCase):
         self.assertIsNone(cpu);self.assertTrue(rows[0]['revoked']);self.assertEqual(rows[0]['uplink'],50)
 
 if __name__=='__main__':unittest.main()
+
+class QuicSourceTests(unittest.TestCase):
+    def test_quic_traffic_direction_and_separate_counters(self):
+        from cloud.routepilot_accounting import quic_readings, combine_usage
+        self.assertEqual(quic_readings({'sr':{'tx':8,'rx':23},'other':{'tx':999,'rx':999}},
+                                       {'sr':2}, {'sr':{},'cv':{}}),
+                         {'sr':{'uplink':8,'downlink':23,'online':True},
+                          'cv':{'uplink':0,'downlink':0,'online':False}})
+        x=[{'id':'sr','month':'2026-11','uplink':2,'downlink':3,'gaps':1,'since':100,'online':False}]
+        quic={'rows':{'sr':{'month':'2026-11','uplink':8,'downlink':23,'gaps':2,'since':101,'online':True}}}
+        row=combine_usage(x,quic)[0]
+        self.assertEqual((row['uplink'],row['downlink'],row['gaps'],row['since'],row['online']),(10,26,3,100,True))
+        self.assertFalse(combine_usage(x,quic,False)[0]['online'])
+        self.assertEqual(x[0]['uplink'],2)

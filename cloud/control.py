@@ -10,7 +10,14 @@ from urllib.parse import urlsplit
 sys.path.insert(0,'/opt/routepilot')
 from devices.registry import Registry
 from devices.control import apply,describe
-from devices import private
+from devices import private, expiry
+
+
+def expire_only():
+    os.umask(0o077)
+    registry=Registry('/var/lib/routepilot-devices')
+    config=json.loads(private.regular('/etc/routepilot-devices/settings.json').read_text())
+    expiry.sweep(registry,config)
 
 
 def run():
@@ -32,9 +39,10 @@ def run():
             if r.returncode or len(r.stdout)>65536:raise RuntimeError('Control request failed')
             return json.loads(r.stdout)
         registry=Registry('/var/lib/routepilot-devices')
-        job=request('poll',{'credentials':[describe(d) for d in registry.devices(True)]}).get('job')
+        config=json.loads(private.regular('/etc/routepilot-devices/settings.json').read_text())
+        expiry.sweep(registry,config)
+        job=request('poll',{'pairVersion':1,'expiryVersion':1,'manageVersion':1,'credentials':[describe(d) for d in registry.devices(True)]}).get('job')
         if job:
-            config=json.loads(private.regular('/etc/routepilot-devices/settings.json').read_text())
             try:result=apply(registry,config,state,job)
             except Exception:result={'ok':False,'error':'apply_failed'}
             if request('ack',{'id':job['id'],'lease':job['lease'],**result}).get('ok') is not True:raise RuntimeError('Control acknowledgement failed')
@@ -45,6 +53,8 @@ def run():
     finally:os.close(lock)
 
 if __name__=='__main__':
-    try:run()
+    try:
+        if sys.argv[1:]==['--expire-only']:expire_only()
+        else:run()
     except BlockingIOError:pass
     except Exception:raise SystemExit('route-pilot control task failed; retry on next timer') from None

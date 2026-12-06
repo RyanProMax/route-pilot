@@ -27,7 +27,7 @@ const rules='[General]\nipv6 = true\n\n[Rule]\nGEOIP,CN,DIRECT\nDOMAIN-SUFFIX,ex
 test('profile includes REALITY node, routes and explicit named fallback',()=>{
  const profile=composeShadowrocket(btoa(uri+'\n'+uri.replace('proxy.example','[2001:db8::1]')),rules);
  a.match(profile,/\[Proxy\][\s\S]*xtls=2[\s\S]*publicKey=/);
- a.match(profile,/\[Proxy Group\][\s\S]*RoutePilot-1, RoutePilot-2/);
+ a.match(profile,/\[Proxy Group\][\s\S]*VLESS proxy\.example, VLESS IPv6/);
  a.match(profile,/GEOIP,CN,DIRECT[\s\S]*DOMAIN-SUFFIX,example.org,RoutePilot\nFINAL,RoutePilot/);
  a.throws(()=>composeShadowrocket(btoa(uri.replace('tcp','ws')),rules));
 });
@@ -53,5 +53,38 @@ test('profile preserves the pinned QUIC option alongside VLESS',()=>{
  const profile=composeShadowrocket(btoa(`hysteria2://example-user:example-auth@[2001:db8::2]:443?sni=proxy.example&pinSHA256=${pin}\n`+uri),rules);
  a.match(profile,/hysteria2,\[2001:db8::2\]:?[,]443,auth=example-user:example-auth/);
  a.match(profile,new RegExp('pinSHA256='+pin));
- a.match(profile,/RoutePilot-2=vless/);
+ a.match(profile,/^QUIC IPv6=hysteria2/m);
+ a.match(profile,/^VLESS proxy\.example=vless/m);
+ a.match(profile,/^RoutePilot = select, QUIC IPv6, VLESS proxy\.example$/m);
+});
+
+test('profile labels IPv4 and IPv6 by address, independent of order',()=>{
+ const ipv4=uri.replace('proxy.example','192.0.2.1');
+ const ipv6=uri.replace('proxy.example','[2001:db8::1]');
+ for(const [links,names] of [[[ipv6,ipv4,ipv4],'VLESS IPv6, VLESS IPv4, VLESS IPv4 (2)'],[[ipv4,ipv6],'VLESS IPv4, VLESS IPv6']]){
+  const profile=composeShadowrocket(btoa(links.join('\n')),rules);
+  a.ok(profile.includes('RoutePilot = select, '+names+'\n'));
+ }
+});
+
+test('named Shadowrocket links serve the same profile without breaking the old URL', async()=>{
+ const root='https://example.test/profile/'+'a'.repeat(43)+'/';
+ let upstream=0;
+ const env={ROUTEPILOT_SERVER:{fetch:req=>{
+  upstream++;
+  return new Response(req.url.endsWith('rules.conf')?rules:btoa(uri));
+ }}};
+ const old=await shadowrocketProfile(new Request(root+'shadowrocket.conf'),env);
+ const named=await shadowrocketProfile(new Request(root+'Route-Pilot-Ryan.conf'),env);
+ a.match(named.headers.get('Content-Disposition'),/filename="Route-Pilot-Ryan\.conf"; filename\*=UTF-8''Route-Pilot-Ryan\.conf/);
+ a.equal(await named.text(),await old.text());
+ const chinese=await shadowrocketProfile(new Request(root+encodeURIComponent('东京 Ryan')+'.conf',{method:'HEAD'}),env);
+ a.equal(chinese.status,200);
+ a.match(chinese.headers.get('Content-Disposition'),/filename\*=UTF-8''%E4%B8%9C%E4%BA%AC%20Ryan\.conf/);
+ a.equal(await chinese.text(),'');
+ const before=upstream;
+ for(const bad of ['Ryan%2Fmore.conf','%252F.conf','Ryan%0D%0Afoo.conf','%E4%A0.conf']){
+  a.equal((await shadowrocketProfile(new Request(root+bad),env)).status,404);
+ }
+ a.equal(upstream,before);
 });

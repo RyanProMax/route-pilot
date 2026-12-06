@@ -18,7 +18,7 @@ ProtectHome=yes
 ProtectKernelTunables=yes
 ProtectControlGroups=yes
 ProtectKernelModules=yes
-ReadWritePaths=/var/lib/routepilot /var/lib/routepilot-devices /var/lib/routepilot-control
+ReadWritePaths=/var/lib/routepilot /var/lib/routepilot-devices /var/lib/routepilot-control -/etc/routepilot-quic
 # The installer adds the exact Xray configuration directory as a writable path.
 RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
 LockPersonality=yes

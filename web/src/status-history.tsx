@@ -58,9 +58,9 @@ export function HistoryBars({ item, data, instanceId, activeTooltip, setActiveTo
             const connections = interval?.connectRate == null ? '未采集' : Number(interval.connectRate.toFixed(2)) + '%';
             const hasConnections = item.id === 'connections' && count !== null;
             const isLink = item.id === 'link';
-            const carried = item.id === 'quality-speed' ? /^(.*)\|(\d{10})$/.exec(count ?? '') : null;
-            const measured = carried ? carried[1] + ' · 沿用 ' + displayTime(Number(carried[2])) + ' 实测'
-              : item.id.startsWith('quality-') ? count ?? (item.id === 'quality-speed' ? '本时段无测速结果 · 每小时采样' : '未采样') : null;
+            const measured = item.id.startsWith('quality-')
+              ? (item.id === 'quality-speed' ? count?.replace(/\|\d{10}$/, '') : count) ?? '未采样'
+              : null;
             const label = measured ?? (isLink ? states[status].label + '，平均建连延时 ' + latency + '，建连成功率 ' + connections + '，Ping 应答率 ' + replies : hasConnections
               ? (credentials !== null ? credentials + ' 个凭证，' : '') + count + ' 条连接'
               : states[status].label);

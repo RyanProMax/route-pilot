@@ -5,7 +5,7 @@ export function InstanceNavigation({ instances, value, onChange }: {
   instances: Instance[]; value: string | null; onChange: (value: string) => void;
 }) {
   return <nav className="instance-navigation" aria-label="监控节点">
-    <Radio.Group className="instance-tabs" aria-label="选择节点" name="instance"
+    <Radio.Group className="choice-buttons" aria-label="选择节点" name="instance"
       optionType="button" buttonStyle="solid" value={value}
       options={instances.map(instance => ({ value: instance.id, label:
         <span className="instance-label">

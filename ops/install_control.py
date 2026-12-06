@@ -29,12 +29,15 @@ def main():
     parent=Path(c['xray_config']).parent
     if not parent.is_absolute() or len(parent.parts)<3 or any(x in str(parent) for x in ['\n','\r','%']):raise ValueError('Invalid Xray configuration directory')
     unit=(ROOT/'cloud/routepilot-control.service').read_text()+'ReadWritePaths='+json.dumps(str(parent))+'\n'
+    expiry_unit=(ROOT/'cloud/routepilot-expiry.service').read_text()+'ReadWritePaths='+json.dumps(str(parent))+'\n'
     files={
         '/etc/routepilot-control/auth-header':('Authorization: Bearer '+token+'\n',0o600),
         '/etc/routepilot-control/config.json':(json.dumps({'base_url':'https://'+c['status_hostname']}),0o600),
         '/usr/local/libexec/routepilot-control':((ROOT/'cloud/control.py').read_text(),0o755),
         '/etc/systemd/system/routepilot-control.service':(unit,0o644),
         '/etc/systemd/system/routepilot-control.timer':((ROOT/'cloud/routepilot-control.timer').read_text(),0o644),
+        '/etc/systemd/system/routepilot-expiry.service':(expiry_unit,0o644),
+        '/etc/systemd/system/routepilot-expiry.timer':((ROOT/'cloud/routepilot-expiry.timer').read_text(),0o644),
     }
     tokens={}
     for manifest in state.glob('*/device.json'):
@@ -63,7 +66,7 @@ for identity,token in tokens.items():
  path=pathlib.Path('/var/lib/routepilot-control/tokens')/(identity+'.json')
  if identity in active and not path.exists():private.write(path,json.dumps({'token':token,'job':'imported'}))
 subprocess.run(['systemctl','daemon-reload'],check=True)
-subprocess.run(['systemctl','enable','--now','routepilot-control.timer'],check=True,capture_output=True)
+subprocess.run(['systemctl','enable','--now','routepilot-control.timer','routepilot-expiry.timer'],check=True,capture_output=True)
 subprocess.run(['systemctl','start','routepilot-control.service'],check=True,capture_output=True)
 print('Credential executor installed; root-only secrets, 30-second timer, no inbound port')
 '''

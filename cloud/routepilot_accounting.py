@@ -7,6 +7,8 @@ import re
 import sqlite3
 import subprocess
 from tempfile import NamedTemporaryFile
+from urllib.request import Request, build_opener, ProxyHandler
+import sys
 
 COUNTER = re.compile(r'user>>>((?:rp\.[a-f0-9]{24}|legacy-\d{1,3})@routepilot\.invalid)>>>traffic>>>(uplink|downlink)')
 
@@ -45,6 +47,59 @@ def advance(previous, now, epoch, cpu, readings, labels):
     return state, cpu_percent, [{k:v for k,v in row.items() if k!='raw'} for row in state['rows'].values()]
 
 
+def quic_readings(traffic, online, labels):
+    if not isinstance(traffic, dict) or not isinstance(online, dict):
+        raise ValueError('Invalid QUIC counters')
+    out = {}
+    for identity in labels:
+        datum = traffic.get(identity, {'tx': 0, 'rx': 0})
+        up, down = datum['tx'], datum['rx']
+        if any(type(n) is not int or n < 0 or n > 2**53-1 for n in (up, down)):
+            raise ValueError('Invalid QUIC counter')
+        # Hysteria reports from the client's perspective (tx is client traffic received by server).
+        out[identity] = {'uplink': up, 'downlink': down, 'online': bool(online.get(identity))}
+    return out
+
+
+def collect_quic(config_path, labels, boot):
+    config = json.loads(config_path.read_text())
+    settings = config.get('trafficStats')
+    if not settings: return None
+    listen = settings.get('listen', '')
+    secret = settings.get('secret')
+    if not re.fullmatch(r'127\.0\.0\.1:[0-9]{1,5}', listen) or not isinstance(secret, str) or len(secret) < 24:
+        raise ValueError('QUIC stats must use protected loopback')
+    if config.get('auth', {}).get('type') != 'userpass':
+        raise ValueError('Expected QUIC userpass accounting')
+    labels = {k:v for k,v in labels.items() if k in config['auth']['userpass']}
+    service = 'routepilot-quic.service'
+    def epoch():
+        return subprocess.check_output(['systemctl','show',service,'-p','ExecMainStartTimestampMonotonic','--value'],text=True,timeout=3).strip()
+    opener = build_opener(ProxyHandler({}))
+    def get(name):
+        with opener.open(Request('http://' + listen + '/' + name, headers={'Authorization': secret}), timeout=2) as response:
+            data = response.read(256001)
+            if len(data) > 256000: raise ValueError('Oversized QUIC counters')
+            return json.loads(data)
+    before = epoch()
+    readings = quic_readings(get('traffic'), get('online'), labels)
+    if not before or before == '0' or before != epoch():
+        raise ValueError('QUIC restarted during sample')
+    return boot + ':' + before, labels, readings
+
+
+def combine_usage(xray, quic, current=True):
+    by_id = {row['id']:dict(row) for row in xray}
+    for identity, source in (quic or {}).get('rows',{}).items():
+        if identity not in by_id or source['month'] != by_id[identity]['month']:
+            continue
+        row = by_id[identity]
+        for key in ('uplink','downlink','gaps'): row[key] += source[key]
+        row['online'] = row['online'] or (current and source['online'])
+        row['since'] = min(row['since'], source['since'])
+    return list(by_id.values())
+
+
 def collect(directory, now, port, service):
     def query(command, *args):
         r = subprocess.run(['/usr/local/bin/xray','api',command,'--server=127.0.0.1:'+str(port),'-timeout','2',*args],
@@ -78,6 +133,22 @@ def collect(directory, now, port, service):
     path = directory/'credential-accounting.json'
     previous = json.loads(path.read_text()) if path.exists() else None
     state, percent, usage = advance(previous,now,boot+':'+process,cpu,readings,labels)
+    prior_quic = (previous or {}).get('quic')
+    quic = prior_quic
+    quic_fresh = False
+    config = Path('/etc/routepilot-quic/server.json')
+    if config.is_file():
+        try:
+            sample = collect_quic(config, labels, boot)
+            if sample:
+                quic_epoch, quic_labels, quic_counters = sample
+                quic, _, _ = advance(prior_quic, now, quic_epoch, cpu, quic_counters, quic_labels)
+                quic_fresh = True
+        except (OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError):
+            print('QUIC accounting temporarily unavailable', file=sys.stderr)
+    if quic:
+        state['quic'] = quic
+        usage = combine_usage(usage, quic, quic_fresh)
     if len(usage)>512: raise ValueError('At most 512 retained credential identities supported per instance')
     with NamedTemporaryFile(mode='w',dir=directory,delete=False) as file:
         os.fchmod(file.fileno(),0o600)
