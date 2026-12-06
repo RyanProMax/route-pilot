@@ -29,3 +29,23 @@
 国内请求命中 DIRECT；固定出口查询仍返回目标 IPv4；业务优先规则不能被 GEOIP CN 或默认直连覆盖。只关闭受影响域名的旧连接以触发重新匹配，不清空所有用户连接。应用内图片需实机重试，公共页面可达不能冒充某张图片已恢复。
 
 参考：[Mihomo DNS](https://wiki.metacubex.one/en/config/dns/)、[规则优先级](https://wiki.metacubex.one/en/config/rules/)。Shadowrocket 原生规则使用 PROXY/FINAL 语法，配置模式和节点选择均需检查；不声称生成即已完成手机实测。
+
+## 社区国内域名（2026-11）
+
+Clash/Mihomo 使用 [MetaCubeX cn.mrs](https://github.com/MetaCubeX/meta-rules-dat/tree/meta/geo/geosite)，来源为 blackmatrix7 ChinaMax_Domain。`routepilot-cn` 是 domain/MRS HTTP provider，经固定出口组下载，间隔 86400 秒，同一个 provider 同时用于 RULE-SET 和 nameserver-policy。MetaCubeX 上游计划每日 UTC 22:30 构建；客户端周期检查是另一件事，二者均不保证内容每天变化。
+
+Shadowrocket 使用 [ChinaMax_Domain.list](https://github.com/blackmatrix7/ios_rule_script/tree/master/rule/Shadowrocket/ChinaMax) 的原生 DOMAIN-SET 引用，不展开名单、不引入第三方完整配置。两端来自同一规则源，但构建时间及去重可能不同，不能保证逐项相同。直连域名使用 direct-dns-server；代理域名保留远端解析，必要的本地解析使用经默认代理的海外 DoH。规则配置必须单独导入/更新并启用配置模式；节点订阅更新不等于规则更新。手机的配置/规则自动更新由应用设置和系统后台刷新控制，不宣称导出已替用户启用或保证每24小时运行。
+
+固定出口规则仍最先，国际 B 站、HoYoverse、TikTok 在宽泛国内规则前。导入规则保留相对顺序和个人策略/拒绝规则，社区集合在导入规则之后；未知域名最终走固定代理，GEOIP CN 使用 no-resolve，避免主动解析未知域名后意外直连。迁移旧订阅时，仅移除已核实错误的四条国内 B 站代理规则（biliapi.com、biliapi.net、bilibili.com、bilivideo.com），保留 bilibili.tv 和其余原有规则。不要把这一步变成通用的自动删除个人规则。
+
+DNS 的显式域名与 keyword 规则按路由顺序编译成连续动作的 inline classical providers，再匹配国内 MRS。这样国际例外不会被旧 .cn 策略或国内 provider 抢先，也保留重叠个人例外的优先级。不增加代理组、不添加 DIRECT 兜底、不关闭证书校验。
+
+隔离真实内核测试：
+
+```sh
+python3 tests/verify_mihomo_community.py --mihomo /path/to/mihomo --mrs /private/test/cn.mrs --mmdb /path/to/Country.mmdb
+```
+
+本测试只使用回环服务、虚拟代理、公开规则和临时目录，覆盖国内主站/CDN、国际例外、DNS、个人例外/REJECT、冷启动、缓存、HTTP失败、空/HTML/截断MRS、TLS证书拒绝及代理故障不直连。Mihomo v1.19.33 实测传输失败和这些格式错误保留旧缓存；无缓存且下载失败时社区集合为空，固定与未知流量仍代理。合法格式但错误分类的 MRS 仍会被接受；TLS和格式校验不等于内容审查，不承诺每次上游变更经过语义验收。
+
+回滚：在控制 runner 锁内恢复本次备份的 routing.py、render.py 和私有 routing-rules.json，再通过现有管理控制台对相同有效凭证重新发布。客户端刷新配置，必要时恢复已有 provider 缓存；不轮换令牌、UUID、不重启节点。备份与诊断必须私有，不能入库或输出订阅地址。

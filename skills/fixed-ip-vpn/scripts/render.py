@@ -95,7 +95,7 @@ def build(i,c):
         links.append(f'vless://{c["uuid"]}@{host}:{port}?{query}#{quote(n["name"])}')
     return {'xray-server.json':json.dumps(server,indent=2)+'\n','clash-verge.yaml':json.dumps(client,indent=2)+'\n',
         'shadowrocket-nodes.txt':'\n'.join(links)+'\n',
-        'shadowrocket-rules.conf':routing.shadowrocket()}
+        'shadowrocket-rules.conf':routing.shadowrocket(imported)}
 
 def render(inventory,out):
     os.umask(0o077); out=Path(out)
