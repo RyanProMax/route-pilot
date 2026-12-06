@@ -1,40 +1,223 @@
-// Verified direct routes. Never broaden the .com exception to other hosts.
-const suffix = 'duolingo.cn';
+// Verified direct routes. Never broaden the duolingo.com exception to other hosts.
+const directSuffixes = [
+  'duolingo.cn',
+  'baidustatic.com',
+  'mmstat.com',
+  'tanx.com',
+  'effirst.com',
+  'cmpassport.com',
+  'getui.com',
+  'miaozhen.com',
+  'shujupie.com',
+  'fengkongcloud.com',
+  'snssdk.com',
+  'amemv.com',
+];
 const exact = [
   'duolingo.com', 'www.duolingo.com', 'zh-cn.duolingo.com',
   'api.duolingo.com', 'api2.duolingo.com',
   'ios-api-2.duolingo.com', 'android-api.duolingo.com',
   'gs-loc-cn.apple.com',
 ];
+const futuSuffixList = [
+  'futunn.com', 'futu5.com', 'futuhk.com', 'futufin.com',
+  'futustatic.com', 'futuholdings.com', 'futusg.com', 'futuau.com',
+  'futuca.com', 'futujp.com', 'futumy.com', 'futuopen.com',
+  'futuimg.com', 'futucdn.com', 'futu.cn', 'ftnn.com',
+  'moomoo.com', 'moomooimg.com', 'moomoo.sg', 'moomoo.us',
+  'moomoo.jp', 'moomoo.com.au', 'moomoo.ca', 'moomoo.my',
+];
+const futuProcessList = ['Futu_OpenD', 'Futubull', 'FutuNiuniu', 'FTNN', 'moomoo'];
+const extraProxySuffixList = [
+  'cursor.sh', 'cursor.com', 'cursorvm.com',
+  'oaistatic.com', 'oaiusercontent.com', 'x.ai', 'perplexity.ai',
+  't3.codes', 't3coderelay.com', 'openrouter.ai', 'huggingface.co', 'ghcr.io',
+  'okx.com', 'bybit.com', 'coinbase.com', 'kraken.com', 'bitget.com',
+  'interactivebrokers.com', 'ibkr.com', 'tradingview.com', 'wise.com', 'stripe.com',
+];
+const appleShadowedProxy = new Set([
+  'domain-suffix,aaplimg.com',
+  'domain-suffix,apple.co',
+  'domain-suffix,apple.com',
+  'domain-suffix,apple-cloudkit.com',
+  'domain-suffix,appstore.com',
+  'domain-suffix,cdn-apple.com',
+  'domain-suffix,icloud.com',
+  'domain-suffix,icloud-content.com',
+  'domain-suffix,me.com',
+  'domain-suffix,mzstatic.com',
+  'domain,www-cdn.icloud.com.akadns.net',
+]);
+const privateCidrs = new Set([
+  'ip-cidr,127.0.0.0/8',
+  'ip-cidr,10.0.0.0/8',
+  'ip-cidr,172.16.0.0/12',
+  'ip-cidr,192.168.0.0/16',
+  'ip-cidr,169.254.0.0/16',
+  'ip-cidr6,::1/128',
+  'ip-cidr6,fc00::/7',
+  'ip-cidr6,fe80::/10',
+]);
 const quicSni = 'tokyo-quic.routepilot.invalid';
-const quicParams = { up: '20 Mbps', down: '80 Mbps', ports: '30000-40000', 'hop-interval': 30 };
-const exactHosts = new Set(exact);
-const futuSuffixes = new Set(['futunn.com', 'futu5.com']);
-const directRules = [`DOMAIN-SUFFIX,${suffix},DIRECT`, ...exact.map(host => `DOMAIN,${host},DIRECT`)];
-const sameRoute = line => {
-  const [kind, domain] = line.split(',', 2).map(part => part.trim().toLowerCase());
-  return (kind === 'domain-suffix' && domain === suffix) || (kind === 'domain' && exactHosts.has(domain));
+const quicParams = { up: '30 Mbps', down: '100 Mbps', ports: '30000-40000', 'hop-interval': 90 };
+const fallbackParams = { interval: 60, timeout: 3000, 'max-failed-times': 3, lazy: false };
+const clashSniffer = {
+  enable: true,
+  'force-dns-mapping': true,
+  'parse-pure-ip': true,
+  'override-destination': false,
+  sniff: {
+    HTTP: { ports: [80, '8080-8880'] },
+    TLS: { ports: [443, 8443] },
+    QUIC: { ports: [443, 8443] },
+  },
+  'skip-domain': ['Mijia Cloud', '+.push.apple.com'],
 };
-function routedRules(rows, token) {
+const oldDomesticDns = ['https://dns.alidns.com/dns-query', 'https://doh.pub/dns-query'];
+const fastDomesticDns = ['https://223.5.5.5/dns-query', 'https://1.12.12.12/dns-query'];
+const foreignDnsDefault = ['https://1.1.1.1/dns-query', 'https://8.8.8.8/dns-query'];
+const fakeIpFilterExtras = [
+  '*.lan', '*.local', 'localhost',
+  '+.qq.com', '+.qpic.cn', '+.qlogo.cn', '+.weixin.com', '+.wechat.com',
+  'time.*.com', 'ntp.*.com', '+.ntp.org.cn',
+  '+.msftconnecttest.com', '+.msftncsi.com', 'captive.apple.com',
+  '+.push.apple.com', '+.stun.*.*', '+.stun.*.*.*',
+];
+
+const directSuffixSet = new Set(directSuffixes);
+const exactHosts = new Set(exact);
+const futuSuffixes = new Set(futuSuffixList);
+const extraProxySuffixes = new Set(extraProxySuffixList);
+const futuProcessesLower = new Set(futuProcessList.map(p => p.toLowerCase()));
+const directRules = [
+  ...directSuffixes.map(host => `DOMAIN-SUFFIX,${host},DIRECT`),
+  ...exact.map(host => `DOMAIN,${host},DIRECT`),
+];
+
+const parseRule = line => {
+  const parts = line.split(',').map(p => p.trim());
+  const kind = (parts[0] ?? '').toLowerCase();
+  const value = (parts[1] ?? '').toLowerCase();
+  const action = (parts[2] ?? '').trim();
+  return { parts, kind, value, action, key: `${kind},${value}` };
+};
+
+const isDirectOrBuiltin = target => /^(DIRECT|REJECT(?:-.*)?|PASS|COMPATIBLE)$/i.test(target);
+
+function routedRules(rows, token, { includeProcess = false } = {}) {
   const final = rows.find(line => line.trim().split(',')[0].toUpperCase() === token);
   if (!final) return null;
   const target = final.split(',')[1]?.trim();
-  const proxy = target && !/^(DIRECT|REJECT(?:-.*)?|PASS|COMPATIBLE)$/i.test(target);
-  const futuRules = proxy ? [...futuSuffixes].map(host => `DOMAIN-SUFFIX,${host},${target}`) : [];
-  return [...directRules, ...futuRules, ...rows.filter(line => {
-    if (sameRoute(line)) return false;
-    const [kind, domain] = line.split(',', 2).map(part => part.trim().toLowerCase());
-    return !(proxy && kind === 'domain-suffix' && futuSuffixes.has(domain));
-  })];
+  const proxy = Boolean(target && !isDirectOrBuiltin(target));
+
+  const normalizedRows = rows.map(line =>
+    /^geoip\s*,\s*cn\s*,\s*direct\s*,\s*no-resolve$/i.test(line.trim()) ? 'GEOIP,CN,DIRECT' : line
+  );
+
+  const directAppleKeys = new Set();
+  for (const line of normalizedRows) {
+    const { key, action } = parseRule(line);
+    if (appleShadowedProxy.has(key) && action.toUpperCase() === 'DIRECT') {
+      directAppleKeys.add(key);
+    }
+  }
+
+  const filtered = normalizedRows.filter(line => {
+    const { kind, value, action, key } = parseRule(line);
+    if ((kind === 'domain-suffix' && directSuffixSet.has(value)) || (kind === 'domain' && exactHosts.has(value))) {
+      return false;
+    }
+    if (!proxy) return true;
+    if (kind === 'domain-suffix' && (futuSuffixes.has(value) || extraProxySuffixes.has(value))) return false;
+    if (includeProcess && kind === 'process-name' && futuProcessesLower.has(value)) return false;
+    if (appleShadowedProxy.has(key) && directAppleKeys.has(key) && !isDirectOrBuiltin(action)) return false;
+    return true;
+  });
+
+  const futuRules = proxy ? futuSuffixList.map(host => `DOMAIN-SUFFIX,${host},${target}`) : [];
+  const extraProxyRules = proxy ? extraProxySuffixList.map(host => `DOMAIN-SUFFIX,${host},${target}`) : [];
+  const processRules = includeProcess && proxy ? futuProcessList.map(proc => `PROCESS-NAME,${proc},${target}`) : [];
+
+  let lastPrivateIdx = -1;
+  if (processRules.length) {
+    for (let i = 0; i < filtered.length; i++) {
+      if (privateCidrs.has(parseRule(filtered[i]).key)) lastPrivateIdx = i;
+    }
+  }
+
+  let body;
+  if (processRules.length && lastPrivateIdx >= 0) {
+    body = [
+      ...directRules,
+      ...futuRules,
+      ...extraProxyRules,
+      ...filtered.slice(0, lastPrivateIdx + 1),
+      ...processRules,
+      ...filtered.slice(lastPrivateIdx + 1),
+    ];
+  } else {
+    body = [
+      ...directRules,
+      ...futuRules,
+      ...processRules,
+      ...extraProxyRules,
+      ...filtered,
+    ];
+  }
+
+  const seen = new Set();
+  const deduped = [];
+  for (const line of body) {
+    const trimmed = line.trim();
+    if (!trimmed) {
+      deduped.push(line);
+      continue;
+    }
+    if (seen.has(trimmed)) continue;
+    seen.add(trimmed);
+    deduped.push(line);
+  }
+  return { rules: deduped, proxy, target };
 }
+
+function buildDnsPolicies(compiledRules, domestic, foreign) {
+  const policy = {};
+  const providers = {};
+  let previous = null;
+  for (const rule of compiledRules) {
+    const parts = rule.split(',').map(p => p.trim());
+    const kind = parts[0];
+    if (kind === 'RULE-SET' && parts[1]) {
+      policy['rule-set:' + parts[1]] = [...domestic];
+      previous = null;
+    } else if ((kind === 'DOMAIN' || kind === 'DOMAIN-SUFFIX' || kind === 'DOMAIN-KEYWORD') && parts.length >= 3) {
+      const direct = parts[2].toUpperCase() === 'DIRECT';
+      if (!previous || previous.direct !== direct) {
+        const name = 'routepilot-dns-' + Object.keys(providers).length;
+        providers[name] = { type: 'inline', behavior: 'classical', payload: [] };
+        policy['rule-set:' + name] = direct ? [...domestic] : [...foreign];
+        previous = { direct, name };
+      }
+      providers[previous.name].payload.push(`${parts[0]},${parts[1]}`);
+    }
+  }
+  return { policy, providers };
+}
+
+const isValidResolverList = value =>
+  (Array.isArray(value) && value.length > 0 && value.every(x => typeof x === 'string')) ||
+  (typeof value === 'string' && value.length > 0);
 
 function clash(content) {
   const profile = JSON.parse(content);
   if (!profile || typeof profile !== 'object' || Array.isArray(profile)) return content;
   let changed = false;
+
+  const tokyoQuicNames = new Set();
   if (Array.isArray(profile.proxies)) {
     for (const proxy of profile.proxies) {
       if (!proxy || typeof proxy !== 'object' || proxy.type !== 'hysteria2' || proxy.sni !== quicSni) continue;
+      if (typeof proxy.name === 'string') tokyoQuicNames.add(proxy.name);
       for (const [key, value] of Object.entries(quicParams)) {
         if (proxy[key] === value) continue;
         proxy[key] = value;
@@ -42,26 +225,118 @@ function clash(content) {
       }
     }
   }
-  const rules = profile.rules;
-  const validRules = Array.isArray(rules) && rules.length && rules.every(rule => typeof rule === 'string');
-  const routed = validRules ? routedRules(rules, 'MATCH') : null;
-  if (routed) {
-    if (routed.length !== rules.length || routed.some((rule, i) => rule !== rules[i])) changed = true;
-    profile.rules = routed;
-    const dns = profile.dns;
-    // Only extend an existing known domestic resolver policy; do not guess a resolver or touch other domains.
-    const policy = dns?.['nameserver-policy'];
-    const domestic = policy?.['+.cn'] ?? dns?.['direct-nameserver'];
-    if (policy && typeof policy === 'object' && !Array.isArray(policy) &&
-        ((Array.isArray(domestic) && domestic.length > 0 && domestic.every(x => typeof x === 'string')) ||
-         (typeof domestic === 'string' && domestic))) {
-      for (const host of ['+.'+suffix, ...exact]) {
-        if (JSON.stringify(policy[host]) === JSON.stringify(domestic)) continue;
-        policy[host] = domestic;
+
+  if (Array.isArray(profile['proxy-groups']) && tokyoQuicNames.size > 0) {
+    for (const group of profile['proxy-groups']) {
+      if (!group || typeof group !== 'object' || group.type !== 'fallback' || !Array.isArray(group.proxies)) continue;
+      if (!group.proxies.some(name => tokyoQuicNames.has(name))) continue;
+      for (const [key, value] of Object.entries(fallbackParams)) {
+        if (group[key] === value) continue;
+        group[key] = value;
         changed = true;
       }
     }
   }
+
+  const ruleProviders = profile['rule-providers'];
+  const hasProviderObj = ruleProviders && typeof ruleProviders === 'object' && !Array.isArray(ruleProviders);
+  const hasRoutePilotProviders = Boolean(
+    hasProviderObj &&
+      ('routepilot-cn' in ruleProviders || Object.keys(ruleProviders).some(key => key.startsWith('routepilot-dns-')))
+  );
+  const hasRoutePilotCore = tokyoQuicNames.size > 0 || hasRoutePilotProviders;
+
+  if (hasRoutePilotCore) {
+    for (const [key, value] of [
+      ['unified-delay', true],
+      ['tcp-concurrent', true],
+      ['keep-alive-idle', 15],
+      ['keep-alive-interval', 15],
+    ]) {
+      if (profile[key] !== value) {
+        profile[key] = value;
+        changed = true;
+      }
+    }
+    if (JSON.stringify(profile.sniffer) !== JSON.stringify(clashSniffer)) {
+      profile.sniffer = structuredClone(clashSniffer);
+      changed = true;
+    }
+    if (profile.tun && typeof profile.tun === 'object' && !Array.isArray(profile.tun) && profile.tun.stack === 'gvisor') {
+      profile.tun.stack = 'mixed';
+      changed = true;
+    }
+  }
+
+  const rules = profile.rules;
+  const validRules = Array.isArray(rules) && rules.length && rules.every(rule => typeof rule === 'string');
+  const routed = validRules ? routedRules(rules, 'MATCH', { includeProcess: true }) : null;
+  if (routed) {
+    if (routed.rules.length !== rules.length || routed.rules.some((rule, i) => rule !== rules[i])) changed = true;
+    profile.rules = routed.rules;
+
+    const dns = profile.dns;
+    if (dns && typeof dns === 'object' && !Array.isArray(dns)) {
+      if (JSON.stringify(dns['direct-nameserver']) === JSON.stringify(oldDomesticDns)) {
+        dns['direct-nameserver'] = [...fastDomesticDns];
+        changed = true;
+      }
+      if (JSON.stringify(dns['proxy-server-nameserver']) === JSON.stringify(oldDomesticDns)) {
+        dns['proxy-server-nameserver'] = [...fastDomesticDns];
+        changed = true;
+      }
+      if (Array.isArray(dns['fake-ip-filter']) && hasProviderObj && 'routepilot-cn' in ruleProviders) {
+        const mergedFilter = [...new Set([...dns['fake-ip-filter'], ...fakeIpFilterExtras])];
+        if (JSON.stringify(mergedFilter) !== JSON.stringify(dns['fake-ip-filter'])) {
+          dns['fake-ip-filter'] = mergedFilter;
+          changed = true;
+        }
+      }
+
+      const policy = dns['nameserver-policy'];
+      const domesticCandidate = dns['direct-nameserver'] ?? policy?.['+.cn'];
+      if (hasRoutePilotProviders) {
+        const domestic = isValidResolverList(domesticCandidate)
+          ? (Array.isArray(domesticCandidate) ? domesticCandidate : [domesticCandidate])
+          : [...fastDomesticDns];
+        const foreign = isValidResolverList(dns.nameserver)
+          ? (Array.isArray(dns.nameserver) ? dns.nameserver : [dns.nameserver])
+          : [...foreignDnsDefault];
+        const { policy: nextPolicy, providers: nextDnsProviders } = buildDnsPolicies(routed.rules, domestic, foreign);
+        const keptProviders = {};
+        for (const [k, v] of Object.entries(ruleProviders)) {
+          if (!k.startsWith('routepilot-dns-')) keptProviders[k] = v;
+        }
+        const nextRuleProviders = { ...keptProviders, ...nextDnsProviders };
+        if (JSON.stringify(ruleProviders) !== JSON.stringify(nextRuleProviders)) {
+          profile['rule-providers'] = nextRuleProviders;
+          changed = true;
+        }
+        if (JSON.stringify(policy) !== JSON.stringify(nextPolicy)) {
+          dns['nameserver-policy'] = nextPolicy;
+          changed = true;
+        }
+      } else if (policy && typeof policy === 'object' && !Array.isArray(policy)) {
+        // Legacy profile without routepilot-dns-* inline providers: extend existing domestic/foreign entries cleanly.
+        const domestic = policy?.['+.cn'] ?? dns?.['direct-nameserver'];
+        if (isValidResolverList(domestic)) {
+          for (const host of [...directSuffixes.map(s => '+.' + s), ...exact]) {
+            if (JSON.stringify(policy[host]) === JSON.stringify(domestic)) continue;
+            policy[host] = Array.isArray(domestic) ? [...domestic] : domestic;
+            changed = true;
+          }
+        }
+        if (routed.proxy && isValidResolverList(dns.nameserver)) {
+          for (const host of [...futuSuffixList, ...extraProxySuffixList].map(s => '+.' + s)) {
+            if (JSON.stringify(policy[host]) === JSON.stringify(dns.nameserver)) continue;
+            policy[host] = Array.isArray(dns.nameserver) ? [...dns.nameserver] : dns.nameserver;
+            changed = true;
+          }
+        }
+      }
+    }
+  }
+
   if (!changed) return content;
   const eol = content.includes('\r\n') ? '\r\n' : '\n';
   return JSON.stringify(profile, null, 2).replaceAll('\n', eol) + (content.endsWith('\n') ? eol : '');
@@ -70,14 +345,14 @@ function clash(content) {
 function shadowrocket(content) {
   const eol = content.includes('\r\n') ? '\r\n' : '\n';
   const lines = content.split(eol);
-  const headers = lines.map((line,i) => /^\s*\[rule\]\s*$/i.test(line) ? i : -1).filter(i => i >= 0);
+  const headers = lines.map((line, i) => (/^\s*\[rule\]\s*$/i.test(line) ? i : -1)).filter(i => i >= 0);
   if (headers.length !== 1) return content;
   const start = headers[0] + 1;
-  const next = lines.findIndex((line,i) => i >= start && /^\s*\[[^\]]+\]\s*$/.test(line));
+  const next = lines.findIndex((line, i) => i >= start && /^\s*\[[^\]]+\]\s*$/.test(line));
   const end = next < 0 ? lines.length : next;
   const rules = lines.slice(start, end);
-  const routed = routedRules(rules, 'FINAL');
-  return routed ? [...lines.slice(0,start), ...routed, ...lines.slice(end)].join(eol) : content;
+  const routed = routedRules(rules, 'FINAL', { includeProcess: false });
+  return routed ? [...lines.slice(0, start), ...routed.rules, ...lines.slice(end)].join(eol) : content;
 }
 
 export function routeDownloads(fileName, content) {

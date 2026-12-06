@@ -65,12 +65,13 @@ def build(i,c):
     group=prefix+'-Fixed-IP'
     rules=[f'IP-CIDR,{ip},DIRECT,no-resolve' for ip in PRIVATE4]+[f'IP-CIDR6,{ip},DIRECT,no-resolve' for ip in PRIVATE6]
     client={'mode':'rule','ipv6':True,'log-level':'warning','mixed-port':i['mixed_port'],'allow-lan':False,'bind-address':'127.0.0.1',
+        'unified-delay':True,'tcp-concurrent':True,'keep-alive-idle':15,'keep-alive-interval':15,
         'profile':{'store-selected':True},'proxies':nodes,
         'proxy-groups':[{'name':group,'type':'url-test','proxies':[n['name'] for n in nodes],
                          'url':'https://www.gstatic.com/generate_204','interval':300,'timeout':5000,'lazy':True}],
         'rules':rules+['MATCH,'+group],
         'listeners':[{'name':'fixed-ip-cli','type':'mixed','listen':'127.0.0.1','port':i['cli_port'],'proxy':group}],
-        'tun':{'enable':True,'stack':'gvisor','auto-route':True,'auto-detect-interface':True,'dns-hijack':['any:53']},
+        'tun':{'enable':True,'stack':'mixed','auto-route':True,'auto-detect-interface':True,'dns-hijack':['any:53']},
         'dns':{'enable':True,'listen':'127.0.0.1:0','ipv6':False,'enhanced-mode':'fake-ip','fake-ip-range':'198.18.0.1/16',
                'respect-rules':True,'default-nameserver':['223.5.5.5','119.29.29.29'],
                'proxy-server-nameserver':['https://dns.alidns.com/dns-query'],

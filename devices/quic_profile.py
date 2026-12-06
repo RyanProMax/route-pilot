@@ -47,15 +47,15 @@ def clash_profile(existing, device, instance):
     primary = instance + '-QUIC-IPv6'
     node = {
         'name': primary, 'type': 'hysteria2', 'server': endpoint.hostname,
-        'port': endpoint.port, 'ports': '30000-40000', 'hop-interval': 30,
+        'port': endpoint.port, 'ports': '30000-40000', 'hop-interval': 90,
         'password': device['id'] + ':' + password,
         'sni': SNI, 'fingerprint': fingerprint, 'skip-cert-verify': False,
-        'up': '20 Mbps', 'down': '80 Mbps',
+        'up': '30 Mbps', 'down': '100 Mbps',
     }
     paths = [primary, *tcp_nodes]
     fallback = {
         'name': group_name, 'type': 'fallback', 'proxies': paths,
-        'url': group['url'], 'interval': 30, 'timeout': 4000, 'lazy': False,
+        'url': group['url'], 'interval': 60, 'timeout': 3000, 'max-failed-times': 3, 'lazy': False,
     }
     if instance == 'tokyo':
         display_name = '东京 · 自动切换'
