@@ -15,7 +15,7 @@ FUTU = [
     'moomoo.jp','moomoo.com.au','moomoo.ca','moomoo.my',
 ]
 FUTU_EXACT = ['collect.us.moomoocrypto.com']
-FUTU_REJECT_DOMAINS = ['conncn.webtcp.futunn.com','qquote.futunn.com']
+FUTU_REJECT_DOMAINS = ['conncn.webtcp.futunn.com','qquote.futunn.com','cdnquote.futunn.com']
 FUTU_CN_REJECT_CIDRS = [
     '1.14.242.0/23','1.15.158.0/24','14.152.91.0/24','42.193.128.0/24','42.194.152.0/24',
     '43.142.232.0/24','43.145.30.0/24','49.234.241.0/24','106.55.66.0/23','106.55.175.86/32',

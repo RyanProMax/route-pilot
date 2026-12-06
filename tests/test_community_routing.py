@@ -95,6 +95,7 @@ class CommunityRouting(unittest.TestCase):
         self.assertGreater(opend_idx, cidr_idx)
         self.assertLess(rules.index('DOMAIN,conncn.webtcp.futunn.com,REJECT'), rules.index('DOMAIN-SUFFIX,futunn.com,Fixed'))
         self.assertLess(rules.index('DOMAIN,qquote.futunn.com,REJECT'), rules.index('DOMAIN-SUFFIX,futunn.com,Fixed'))
+        self.assertLess(rules.index('DOMAIN,cdnquote.futunn.com,REJECT'), rules.index('DOMAIN-SUFFIX,futunn.com,Fixed'))
         for cn_cidr in ['106.55.66.0/23', '119.91.244.0/23', '43.142.232.0/24', '121.5.97.0/24']:
             idx = rules.index(f'IP-CIDR,{cn_cidr},REJECT,no-resolve')
             self.assertGreater(idx, cidr_idx)

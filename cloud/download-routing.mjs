@@ -32,7 +32,7 @@ const futuSuffixList = [
   'moomoo.jp', 'moomoo.com.au', 'moomoo.ca', 'moomoo.my',
 ];
 const futuExactList = ['collect.us.moomoocrypto.com'];
-const futuRejectDomains = ['conncn.webtcp.futunn.com', 'qquote.futunn.com'];
+const futuRejectDomains = ['conncn.webtcp.futunn.com', 'qquote.futunn.com', 'cdnquote.futunn.com'];
 const futuCnRejectCidrs = [
   '1.14.242.0/23', '1.15.158.0/24', '14.152.91.0/24', '42.193.128.0/24', '42.194.152.0/24',
   '43.142.232.0/24', '43.145.30.0/24', '49.234.241.0/24', '106.55.66.0/23', '106.55.175.86/32',

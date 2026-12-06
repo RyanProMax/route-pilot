@@ -38,7 +38,7 @@ const futuDomains = [
   'moomoo.jp', 'moomoo.com.au', 'moomoo.ca', 'moomoo.my',
 ];
 const futuExact = ['collect.us.moomoocrypto.com'];
-const futuRejectDomains = ['conncn.webtcp.futunn.com', 'qquote.futunn.com'];
+const futuRejectDomains = ['conncn.webtcp.futunn.com', 'qquote.futunn.com', 'cdnquote.futunn.com'];
 const futuCnRejectCidrs = [
   '1.14.242.0/23', '1.15.158.0/24', '14.152.91.0/24', '42.193.128.0/24', '42.194.152.0/24',
   '43.142.232.0/24', '43.145.30.0/24', '49.234.241.0/24', '106.55.66.0/23', '106.55.175.86/32',
@@ -270,6 +270,7 @@ test('upgrades full Route Pilot Clash profile: Hysteria2, fallback, stack/sniffe
   assert.ok(cidrIdx >= 0 && opendIdx === cidrIdx + 1);
   assert.ok(parsed.rules.indexOf('DOMAIN,conncn.webtcp.futunn.com,REJECT') < parsed.rules.indexOf('DOMAIN-SUFFIX,futunn.com,东京 · 自动切换'));
   assert.ok(parsed.rules.indexOf('DOMAIN,qquote.futunn.com,REJECT') < parsed.rules.indexOf('DOMAIN-SUFFIX,futunn.com,东京 · 自动切换'));
+  assert.ok(parsed.rules.indexOf('DOMAIN,cdnquote.futunn.com,REJECT') < parsed.rules.indexOf('DOMAIN-SUFFIX,futunn.com,东京 · 自动切换'));
   for (const cnCidr of ['106.55.66.0/23', '119.91.244.0/23', '43.142.232.0/24', '121.5.97.0/24']) {
     const idx = parsed.rules.indexOf(`IP-CIDR,${cnCidr},REJECT,no-resolve`);
     assert.ok(idx >= 0 && idx < opendIdx && idx < geoipIdx);
