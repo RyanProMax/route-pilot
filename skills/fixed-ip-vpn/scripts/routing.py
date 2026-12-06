@@ -2,7 +2,39 @@
 from copy import deepcopy
 
 PINNED = ['binance.com','binance.us','binance.org','binance.info','binance.vision','bnbstatic.com','binanceapi.com','ifconfig.me','ipify.org','icanhazip.com','ipinfo.io']
-FUTU = ['futunn.com','futu5.com','futuhk.com','futufin.com','futustatic.com','futuholdings.com','futusg.com','futuau.com','futuca.com','futujp.com','futumy.com','futuopen.com','futuimg.com','futucdn.com','futu.cn','ftnn.com','moomoo.com','moomooimg.com','moomoo.sg','moomoo.us','moomoo.jp','moomoo.com.au','moomoo.ca','moomoo.my']
+FUTU = [
+    'futunn.com','futu5.com','futuhk.com','futuhk1.com','futuhk2.com','futuhongkong.com',
+    'futufin.com','futustatic.com','futuholdings.com','futusg.com','futuau.com','futuca.com',
+    'futujp.com','futumy.com','futuopen.com','futuimg.com','futucdn.com','futu.cn','futu.hk',
+    'futu.com','futu.link','futu0.com','futu1.com','futu2.com','futu3.com','futu4.com',
+    'futu6.com','futu7.com','futu8.com','futu9.com','futuhn.com','futuinc.com','futuniuniu.com',
+    'futubull.cn','futuchain.com','futuesop.com','ftesop.com','futuhkapp.com','fututrade.com',
+    'fututrustee.com','futuoa.com','futubos.com','futuie.com','futuhainan.com','ftnn.com',
+    'moomoo.com','moomooimg.com','moomooapp.com','moomoocn.com','moomoo.com.hk',
+    'moomoobull.com','moomooequity.com','moomootrustee.com','moomoo.sg','moomoo.us',
+    'moomoo.jp','moomoo.com.au','moomoo.ca','moomoo.my',
+]
+FUTU_EXACT = ['collect.us.moomoocrypto.com']
+FUTU_REJECT_DOMAINS = ['conncn.webtcp.futunn.com','qquote.futunn.com']
+FUTU_CN_REJECT_CIDRS = [
+    '1.14.242.0/23','1.15.158.0/24','14.152.91.0/24','42.193.128.0/24','42.194.152.0/24',
+    '43.142.232.0/24','43.145.30.0/24','49.234.241.0/24','106.55.66.0/23','106.55.175.86/32',
+    '111.230.119.0/24','111.230.214.0/24','119.29.48.0/23','119.91.244.0/23','119.147.110.0/24',
+    '121.5.97.0/24','162.14.10.0/24','175.178.207.0/24','183.60.225.0/24','193.112.84.0/24',
+    '193.112.234.0/24','193.112.239.142/32',
+]
+FUTU_OVERSEAS_CIDRS = [
+    '119.28.37.0/24','119.28.38.0/24','43.162.187.0/24','43.162.190.0/24','43.153.233.0/24',
+    '124.156.233.0/24','43.153.191.0/24','101.32.198.0/24','47.243.118.180/32','47.243.107.98/32',
+    '8.218.30.161/32','18.166.204.203/32','18.162.38.24/32','18.163.254.94/32','47.57.180.81/32',
+    '34.226.76.162/32','54.172.233.156/32','43.152.182.46/32','119.28.218.0/23','38.65.217.0/24',
+    '43.130.30.0/24','43.130.170.0/24','43.132.107.0/24','43.135.64.0/24','43.135.82.0/24',
+    '43.160.156.0/24','49.51.78.0/23','119.28.141.0/24','119.28.183.0/24','124.156.124.0/24',
+    '124.156.234.0/24','129.226.79.0/24','129.226.111.0/24','170.106.48.0/23','170.106.62.0/24',
+    '43.134.158.106/32','43.132.138.6/32','119.28.201.30/32','49.51.77.113/32','43.153.234.107/32',
+    '43.153.249.33/32','43.163.17.229/32','170.106.201.0/24','43.132.106.6/32','43.132.106.8/32',
+    '43.132.138.67/32',
+]
 FUTU_PROCESSES = ['Futu_OpenD','Futubull','FutuNiuniu','FTNN','moomoo']
 EXTRA_PROXY = ['cursor.sh','cursor.com','cursorvm.com','oaistatic.com','oaiusercontent.com','x.ai','perplexity.ai','t3.codes','t3coderelay.com','openrouter.ai','huggingface.co','ghcr.io','okx.com','bybit.com','coinbase.com','kraken.com','bitget.com','interactivebrokers.com','ibkr.com','tradingview.com','wise.com','stripe.com']
 DOMESTIC = ['qq.com','qpic.cn','qlogo.cn','weixin.com','wechat.com','weixin.qq.com','tenpay.com','gtimg.com','idqqimg.com','tencent.com','wechatpay.cn','duolingo.cn','baidustatic.com','mmstat.com','tanx.com','effirst.com','cmpassport.com','getui.com','miaozhen.com','shujupie.com','fengkongcloud.com','snssdk.com','amemv.com']
@@ -53,11 +85,12 @@ def _clean_base(base, group):
     stripped = [r for r in base if r not in ('GEOIP,CN,DIRECT','GEOIP,CN,DIRECT,no-resolve',
                                             f'RULE-SET,{CN_PROVIDER},DIRECT') and not r.startswith('MATCH,')]
     direct_keys = {','.join(r.split(',')[:2]).lower() for r in stripped if len(r.split(',')) >= 3 and r.split(',')[2] == 'DIRECT'}
+    stale_futu_keys = {f'domain-suffix,{d}' for d in FUTU} | {f'domain,{d}' for d in FUTU_EXACT + FUTU_REJECT_DOMAINS}
     cleaned = []
     for r in stripped:
         parts = r.split(',')
         key = ','.join(parts[:2]).lower() if len(parts) >= 2 else ''
-        if group != 'DIRECT' and key in ('domain-suffix,futunn.com', 'domain-suffix,futu5.com') and len(parts) >= 3 and parts[2].upper() == 'DIRECT':
+        if group != 'DIRECT' and key in stale_futu_keys and len(parts) >= 3 and parts[2].upper() == 'DIRECT':
             continue
         if len(parts) >= 3 and parts[2] == group and key in APPLE_SHADOWED_PROXY and key in direct_keys:
             continue
@@ -65,9 +98,14 @@ def _clean_base(base, group):
     return cleaned
 
 def rules(group, source=None, include_process=True):
-    prefix=[f'DOMAIN-SUFFIX,{d},{group}' for d in PINNED + FUTU]
+    prefix=[f'DOMAIN-SUFFIX,{d},{group}' for d in PINNED]
+    prefix += [f'DOMAIN,{d},REJECT' for d in FUTU_REJECT_DOMAINS]
+    prefix += [f'DOMAIN-SUFFIX,{d},{group}' for d in FUTU]
+    prefix += [f'DOMAIN,{d},{group}' for d in FUTU_EXACT]
     prefix += [f'IP-CIDR,{ip},DIRECT,no-resolve' for ip in PRIVATE4]
     prefix += [f'IP-CIDR6,{ip},DIRECT,no-resolve' for ip in PRIVATE6]
+    prefix += [f'IP-CIDR,{ip},REJECT,no-resolve' for ip in FUTU_CN_REJECT_CIDRS]
+    prefix += [f'IP-CIDR,{ip},{group},no-resolve' for ip in FUTU_OVERSEAS_CIDRS]
     if include_process:
         prefix += [f'PROCESS-NAME,{p},{group}' for p in FUTU_PROCESSES]
     prefix += [f'DOMAIN-SUFFIX,{d},{group}' for d in INTERNATIONAL + EXTRA_PROXY]

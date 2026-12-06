@@ -26,12 +26,37 @@ const expectedDirect = [
 ];
 
 const futuDomains = [
-  'futunn.com', 'futu5.com', 'futuhk.com', 'futufin.com',
-  'futustatic.com', 'futuholdings.com', 'futusg.com', 'futuau.com',
-  'futuca.com', 'futujp.com', 'futumy.com', 'futuopen.com',
-  'futuimg.com', 'futucdn.com', 'futu.cn', 'ftnn.com',
-  'moomoo.com', 'moomooimg.com', 'moomoo.sg', 'moomoo.us',
+  'futunn.com', 'futu5.com', 'futuhk.com', 'futuhk1.com', 'futuhk2.com', 'futuhongkong.com',
+  'futufin.com', 'futustatic.com', 'futuholdings.com', 'futusg.com', 'futuau.com', 'futuca.com',
+  'futujp.com', 'futumy.com', 'futuopen.com', 'futuimg.com', 'futucdn.com', 'futu.cn', 'futu.hk',
+  'futu.com', 'futu.link', 'futu0.com', 'futu1.com', 'futu2.com', 'futu3.com', 'futu4.com',
+  'futu6.com', 'futu7.com', 'futu8.com', 'futu9.com', 'futuhn.com', 'futuinc.com', 'futuniuniu.com',
+  'futubull.cn', 'futuchain.com', 'futuesop.com', 'ftesop.com', 'futuhkapp.com', 'fututrade.com',
+  'fututrustee.com', 'futuoa.com', 'futubos.com', 'futuie.com', 'futuhainan.com', 'ftnn.com',
+  'moomoo.com', 'moomooimg.com', 'moomooapp.com', 'moomoocn.com', 'moomoo.com.hk',
+  'moomoobull.com', 'moomooequity.com', 'moomootrustee.com', 'moomoo.sg', 'moomoo.us',
   'moomoo.jp', 'moomoo.com.au', 'moomoo.ca', 'moomoo.my',
+];
+const futuExact = ['collect.us.moomoocrypto.com'];
+const futuRejectDomains = ['conncn.webtcp.futunn.com', 'qquote.futunn.com'];
+const futuCnRejectCidrs = [
+  '1.14.242.0/23', '1.15.158.0/24', '14.152.91.0/24', '42.193.128.0/24', '42.194.152.0/24',
+  '43.142.232.0/24', '43.145.30.0/24', '49.234.241.0/24', '106.55.66.0/23', '106.55.175.86/32',
+  '111.230.119.0/24', '111.230.214.0/24', '119.29.48.0/23', '119.91.244.0/23', '119.147.110.0/24',
+  '121.5.97.0/24', '162.14.10.0/24', '175.178.207.0/24', '183.60.225.0/24', '193.112.84.0/24',
+  '193.112.234.0/24', '193.112.239.142/32',
+];
+const futuOverseasCidrs = [
+  '119.28.37.0/24', '119.28.38.0/24', '43.162.187.0/24', '43.162.190.0/24', '43.153.233.0/24',
+  '124.156.233.0/24', '43.153.191.0/24', '101.32.198.0/24', '47.243.118.180/32', '47.243.107.98/32',
+  '8.218.30.161/32', '18.166.204.203/32', '18.162.38.24/32', '18.163.254.94/32', '47.57.180.81/32',
+  '34.226.76.162/32', '54.172.233.156/32', '43.152.182.46/32', '119.28.218.0/23', '38.65.217.0/24',
+  '43.130.30.0/24', '43.130.170.0/24', '43.132.107.0/24', '43.135.64.0/24', '43.135.82.0/24',
+  '43.160.156.0/24', '49.51.78.0/23', '119.28.141.0/24', '119.28.183.0/24', '124.156.124.0/24',
+  '124.156.234.0/24', '129.226.79.0/24', '129.226.111.0/24', '170.106.48.0/23', '170.106.62.0/24',
+  '43.134.158.106/32', '43.132.138.6/32', '119.28.201.30/32', '49.51.77.113/32', '43.153.234.107/32',
+  '43.153.249.33/32', '43.163.17.229/32', '170.106.201.0/24', '43.132.106.6/32', '43.132.106.8/32',
+  '43.132.138.67/32',
 ];
 const futuProcesses = ['Futu_OpenD', 'Futubull', 'FutuNiuniu', 'FTNN', 'moomoo'];
 const extraProxyDomains = [
@@ -42,7 +67,15 @@ const extraProxyDomains = [
   'interactivebrokers.com', 'ibkr.com', 'tradingview.com', 'wise.com', 'stripe.com',
 ];
 
-const futu = target => futuDomains.map(d => `DOMAIN-SUFFIX,${d},${target}`);
+const futuReject = () => futuRejectDomains.map(d => `DOMAIN,${d},REJECT`);
+const futu = target => [
+  ...futuDomains.map(d => `DOMAIN-SUFFIX,${d},${target}`),
+  ...futuExact.map(d => `DOMAIN,${d},${target}`),
+];
+const futuCidrs = target => [
+  ...futuCnRejectCidrs.map(c => `IP-CIDR,${c},REJECT,no-resolve`),
+  ...futuOverseasCidrs.map(c => `IP-CIDR,${c},${target},no-resolve`),
+];
 const proc = target => futuProcesses.map(p => `PROCESS-NAME,${p},${target}`);
 const extraProxy = target => extraProxyDomains.map(d => `DOMAIN-SUFFIX,${d},${target}`);
 
@@ -70,7 +103,9 @@ test('download preserves existing credentials and non-overridden routing on lega
   const migrated = JSON.parse(out);
   assert.deepEqual(migrated.rules, [
     ...expectedDirect,
+    ...futuReject(),
     ...futu('Tokyo'),
+    ...futuCidrs('Tokyo'),
     ...proc('Tokyo'),
     ...extraProxy('Tokyo'),
     ...untouched,
@@ -100,7 +135,9 @@ test('Shadowrocket only touches the rule section, omits PROCESS-NAME, normalizes
   assert.deepEqual(out.split('\r\n'), [
     ...lines.slice(0, 3),
     ...expectedDirect,
+    ...futuReject(),
     ...futu('RoutePilot'),
+    ...futuCidrs('RoutePilot'),
     ...extraProxy('RoutePilot'),
     'GEOIP,CN,DIRECT',
     lines[5],
@@ -108,6 +145,9 @@ test('Shadowrocket only touches the rule section, omits PROCESS-NAME, normalizes
   ]);
   assert.ok(!out.includes('PROCESS-NAME,'));
   assert.ok(!out.includes('GEOIP,CN,DIRECT,no-resolve'));
+  assert.ok(out.indexOf('DOMAIN,conncn.webtcp.futunn.com,REJECT') < out.indexOf('DOMAIN-SUFFIX,futunn.com,RoutePilot'));
+  assert.ok(out.indexOf('IP-CIDR,106.55.66.0/23,REJECT,no-resolve') < out.indexOf('GEOIP,CN,DIRECT'));
+  assert.ok(out.indexOf('IP-CIDR,119.28.37.0/24,RoutePilot,no-resolve') < out.indexOf('GEOIP,CN,DIRECT'));
   assert.equal(routeDownloads('rules.conf', out), out);
 });
 
@@ -223,10 +263,21 @@ test('upgrades full Route Pilot Clash profile: Hysteria2, fallback, stack/sniffe
   assert.equal(parsed.sniffer.enable, true);
   assert.equal(parsed.sniffer['override-destination'], false);
 
-  // Private CIDRs stay ahead of PROCESS-NAME Futu rules.
+  // Private CIDRs AND Futu reject/overseas CIDRs stay ahead of PROCESS-NAME Futu rules and GEOIP CN.
   const cidrIdx = parsed.rules.indexOf('IP-CIDR6,fe80::/10,DIRECT,no-resolve');
   const opendIdx = parsed.rules.indexOf('PROCESS-NAME,Futu_OpenD,东京 · 自动切换');
+  const geoipIdx = parsed.rules.indexOf('GEOIP,CN,DIRECT');
   assert.ok(cidrIdx >= 0 && opendIdx === cidrIdx + 1);
+  assert.ok(parsed.rules.indexOf('DOMAIN,conncn.webtcp.futunn.com,REJECT') < parsed.rules.indexOf('DOMAIN-SUFFIX,futunn.com,东京 · 自动切换'));
+  assert.ok(parsed.rules.indexOf('DOMAIN,qquote.futunn.com,REJECT') < parsed.rules.indexOf('DOMAIN-SUFFIX,futunn.com,东京 · 自动切换'));
+  for (const cnCidr of ['106.55.66.0/23', '119.91.244.0/23', '43.142.232.0/24', '121.5.97.0/24']) {
+    const idx = parsed.rules.indexOf(`IP-CIDR,${cnCidr},REJECT,no-resolve`);
+    assert.ok(idx >= 0 && idx < opendIdx && idx < geoipIdx);
+  }
+  for (const ovCidr of ['119.28.37.0/24', '43.162.190.0/24']) {
+    const idx = parsed.rules.indexOf(`IP-CIDR,${ovCidr},东京 · 自动切换,no-resolve`);
+    assert.ok(idx >= 0 && idx < opendIdx && idx < geoipIdx);
+  }
 
   // Shadowed Apple proxy rules removed, direct kept, explicit overseas exact rules kept.
   assert.ok(!parsed.rules.includes('DOMAIN-SUFFIX,apple.com,东京 · 自动切换'));

@@ -91,13 +91,28 @@ class CommunityRouting(unittest.TestCase):
 
         cidr_idx = rules.index('IP-CIDR6,fe80::/10,DIRECT,no-resolve')
         opend_idx = rules.index('PROCESS-NAME,Futu_OpenD,Fixed')
-        self.assertEqual(opend_idx, cidr_idx + 1)
+        geoip_idx = rules.index('GEOIP,CN,DIRECT')
+        self.assertGreater(opend_idx, cidr_idx)
+        self.assertLess(rules.index('DOMAIN,conncn.webtcp.futunn.com,REJECT'), rules.index('DOMAIN-SUFFIX,futunn.com,Fixed'))
+        self.assertLess(rules.index('DOMAIN,qquote.futunn.com,REJECT'), rules.index('DOMAIN-SUFFIX,futunn.com,Fixed'))
+        for cn_cidr in ['106.55.66.0/23', '119.91.244.0/23', '43.142.232.0/24', '121.5.97.0/24']:
+            idx = rules.index(f'IP-CIDR,{cn_cidr},REJECT,no-resolve')
+            self.assertGreater(idx, cidr_idx)
+            self.assertLess(idx, opend_idx)
+            self.assertLess(idx, geoip_idx)
+        for ov_cidr in ['119.28.37.0/24', '43.162.190.0/24']:
+            idx = rules.index(f'IP-CIDR,{ov_cidr},Fixed,no-resolve')
+            self.assertGreater(idx, cidr_idx)
+            self.assertLess(idx, opend_idx)
+            self.assertLess(idx, geoip_idx)
         self.assertNotIn('DOMAIN-SUFFIX,apple.com,Fixed', rules)
         self.assertNotIn('DOMAIN-SUFFIX,icloud.com,Fixed', rules)
         self.assertIn('DOMAIN-SUFFIX,apple.com,DIRECT', rules)
         self.assertIn('DOMAIN,testflight.apple.com,Fixed', rules)
         self.assertNotIn('DOMAIN-SUFFIX,futunn.com,DIRECT', rules)
         self.assertIn('DOMAIN-SUFFIX,futunn.com,Fixed', rules)
+        self.assertIn('DOMAIN-SUFFIX,futuhk1.com,Fixed', rules)
+        self.assertIn('DOMAIN,collect.us.moomoocrypto.com,Fixed', rules)
 
     def test_resources_are_bounded_and_fail_closed(self):
         p = self.profile()
