@@ -94,14 +94,20 @@ class CommunityRouting(unittest.TestCase):
         geoip_idx = rules.index('GEOIP,CN,DIRECT')
         self.assertGreater(opend_idx, cidr_idx)
         self.assertLess(rules.index('DOMAIN,conncn.webtcp.futunn.com,REJECT'), rules.index('DOMAIN-SUFFIX,futunn.com,Fixed'))
+        self.assertLess(rules.index('DOMAIN,conncn.platform.futunn.com,REJECT'), rules.index('DOMAIN-SUFFIX,futunn.com,Fixed'))
         self.assertLess(rules.index('DOMAIN,qquote.futunn.com,REJECT'), rules.index('DOMAIN-SUFFIX,futunn.com,Fixed'))
         self.assertLess(rules.index('DOMAIN,cdnquote.futunn.com,REJECT'), rules.index('DOMAIN-SUFFIX,futunn.com,Fixed'))
-        for cn_cidr in ['106.55.66.0/23', '119.91.244.0/23', '43.142.232.0/24', '121.5.97.0/24']:
+        self.assertLess(rules.index('DOMAIN,openquotenew-1251001049.cos.ap-guangzhou.myqcloud.com,REJECT'), rules.index('DOMAIN-SUFFIX,futunn.com,Fixed'))
+        self.assertLess(rules.index('DOMAIN,report.futunn.com,REJECT'), rules.index('DOMAIN-SUFFIX,futunn.com,Fixed'))
+        self.assertLess(rules.index('DOMAIN,www.futuhainan.com,REJECT'), rules.index('DOMAIN-SUFFIX,futunn.com,Fixed'))
+        self.assertLess(rules.index('DOMAIN,futu.cn,REJECT'), rules.index('DOMAIN-SUFFIX,futunn.com,Fixed'))
+        self.assertLess(rules.index('DOMAIN,www.futu.cn,REJECT'), rules.index('DOMAIN-SUFFIX,futunn.com,Fixed'))
+        for cn_cidr in ['106.55.66.0/23', '119.91.244.0/23', '43.142.232.0/24', '121.5.97.0/24', '114.132.29.193/32', '42.194.153.46/32']:
             idx = rules.index(f'IP-CIDR,{cn_cidr},REJECT,no-resolve')
             self.assertGreater(idx, cidr_idx)
             self.assertLess(idx, opend_idx)
             self.assertLess(idx, geoip_idx)
-        for ov_cidr in ['119.28.37.0/24', '43.162.190.0/24']:
+        for ov_cidr in ['119.28.37.0/24', '43.162.186.0/24', '43.162.190.0/24', '43.132.105.206/32']:
             idx = rules.index(f'IP-CIDR,{ov_cidr},Fixed,no-resolve')
             self.assertGreater(idx, cidr_idx)
             self.assertLess(idx, opend_idx)

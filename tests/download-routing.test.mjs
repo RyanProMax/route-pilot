@@ -38,20 +38,27 @@ const futuDomains = [
   'moomoo.jp', 'moomoo.com.au', 'moomoo.ca', 'moomoo.my',
 ];
 const futuExact = ['collect.us.moomoocrypto.com'];
-const futuRejectDomains = ['conncn.webtcp.futunn.com', 'qquote.futunn.com', 'cdnquote.futunn.com'];
+const futuRejectDomains = [
+  'conncn.webtcp.futunn.com', 'conncn.platform.futunn.com',
+  'qquote.futunn.com', 'cdnquote.futunn.com',
+  'openquotenew-1251001049.cos.ap-guangzhou.myqcloud.com',
+  'report.futunn.com', 'www.futuhainan.com', 'futu.cn', 'www.futu.cn',
+];
 const futuCnRejectCidrs = [
   '1.14.242.0/23', '1.15.158.0/24', '14.152.91.0/24', '42.193.128.0/24', '42.194.152.0/24',
-  '43.142.232.0/24', '43.145.30.0/24', '49.234.241.0/24', '106.55.66.0/23', '106.55.175.86/32',
-  '111.230.119.0/24', '111.230.214.0/24', '119.29.48.0/23', '119.91.244.0/23', '119.147.110.0/24',
-  '121.5.97.0/24', '162.14.10.0/24', '175.178.207.0/24', '183.60.225.0/24', '193.112.84.0/24',
-  '193.112.234.0/24', '193.112.239.142/32',
+  '42.194.153.46/32', '43.142.232.0/24', '43.145.30.0/24', '43.145.32.151/32', '49.234.241.0/24',
+  '81.71.250.219/32', '101.33.192.94/32', '106.55.66.0/23', '106.55.175.86/32', '106.55.219.21/32',
+  '111.230.119.0/24', '111.230.214.0/24', '114.132.29.193/32', '119.29.48.0/23', '119.91.244.0/23',
+  '119.147.110.0/24', '121.5.97.0/24', '122.188.44.139/32', '124.95.136.140/32', '159.75.57.7/32',
+  '159.75.57.118/32', '162.14.10.0/24', '175.178.207.0/24', '183.60.225.0/24', '193.112.84.0/24',
+  '193.112.225.66/32', '193.112.234.0/24', '193.112.239.142/32',
 ];
 const futuOverseasCidrs = [
-  '119.28.37.0/24', '119.28.38.0/24', '43.162.187.0/24', '43.162.190.0/24', '43.153.233.0/24',
+  '119.28.37.0/24', '119.28.38.0/24', '43.162.186.0/24', '43.162.187.0/24', '43.162.190.0/24', '43.153.233.0/24',
   '124.156.233.0/24', '43.153.191.0/24', '101.32.198.0/24', '47.243.118.180/32', '47.243.107.98/32',
   '8.218.30.161/32', '18.166.204.203/32', '18.162.38.24/32', '18.163.254.94/32', '47.57.180.81/32',
   '34.226.76.162/32', '54.172.233.156/32', '43.152.182.46/32', '119.28.218.0/23', '38.65.217.0/24',
-  '43.130.30.0/24', '43.130.170.0/24', '43.132.107.0/24', '43.135.64.0/24', '43.135.82.0/24',
+  '43.130.30.0/24', '43.130.170.0/24', '43.132.105.206/32', '43.132.107.0/24', '43.135.64.0/24', '43.135.82.0/24',
   '43.160.156.0/24', '49.51.78.0/23', '119.28.141.0/24', '119.28.183.0/24', '124.156.124.0/24',
   '124.156.234.0/24', '129.226.79.0/24', '129.226.111.0/24', '170.106.48.0/23', '170.106.62.0/24',
   '43.134.158.106/32', '43.132.138.6/32', '119.28.201.30/32', '49.51.77.113/32', '43.153.234.107/32',
@@ -269,13 +276,15 @@ test('upgrades full Route Pilot Clash profile: Hysteria2, fallback, stack/sniffe
   const geoipIdx = parsed.rules.indexOf('GEOIP,CN,DIRECT');
   assert.ok(cidrIdx >= 0 && opendIdx === cidrIdx + 1);
   assert.ok(parsed.rules.indexOf('DOMAIN,conncn.webtcp.futunn.com,REJECT') < parsed.rules.indexOf('DOMAIN-SUFFIX,futunn.com,东京 · 自动切换'));
+  assert.ok(parsed.rules.indexOf('DOMAIN,conncn.platform.futunn.com,REJECT') < parsed.rules.indexOf('DOMAIN-SUFFIX,futunn.com,东京 · 自动切换'));
   assert.ok(parsed.rules.indexOf('DOMAIN,qquote.futunn.com,REJECT') < parsed.rules.indexOf('DOMAIN-SUFFIX,futunn.com,东京 · 自动切换'));
   assert.ok(parsed.rules.indexOf('DOMAIN,cdnquote.futunn.com,REJECT') < parsed.rules.indexOf('DOMAIN-SUFFIX,futunn.com,东京 · 自动切换'));
-  for (const cnCidr of ['106.55.66.0/23', '119.91.244.0/23', '43.142.232.0/24', '121.5.97.0/24']) {
+  assert.ok(parsed.rules.indexOf('DOMAIN,openquotenew-1251001049.cos.ap-guangzhou.myqcloud.com,REJECT') < parsed.rules.indexOf('DOMAIN-SUFFIX,futunn.com,东京 · 自动切换'));
+  for (const cnCidr of ['106.55.66.0/23', '119.91.244.0/23', '43.142.232.0/24', '121.5.97.0/24', '114.132.29.193/32']) {
     const idx = parsed.rules.indexOf(`IP-CIDR,${cnCidr},REJECT,no-resolve`);
     assert.ok(idx >= 0 && idx < opendIdx && idx < geoipIdx);
   }
-  for (const ovCidr of ['119.28.37.0/24', '43.162.190.0/24']) {
+  for (const ovCidr of ['119.28.37.0/24', '43.162.186.0/24', '43.162.190.0/24']) {
     const idx = parsed.rules.indexOf(`IP-CIDR,${ovCidr},东京 · 自动切换,no-resolve`);
     assert.ok(idx >= 0 && idx < opendIdx && idx < geoipIdx);
   }
