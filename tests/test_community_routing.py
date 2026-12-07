@@ -93,6 +93,7 @@ class CommunityRouting(unittest.TestCase):
         opend_idx = rules.index('PROCESS-NAME,Futu_OpenD,Fixed')
         geoip_idx = rules.index('GEOIP,CN,DIRECT')
         self.assertGreater(opend_idx, cidr_idx)
+        self.assertLess(rules.index('AND,((NETWORK,UDP),(DST-PORT,7844)),REJECT'), geoip_idx)
         self.assertLess(rules.index('DOMAIN,conncn.webtcp.futunn.com,REJECT'), rules.index('DOMAIN-SUFFIX,futunn.com,Fixed'))
         self.assertLess(rules.index('DOMAIN,conncn.platform.futunn.com,REJECT'), rules.index('DOMAIN-SUFFIX,futunn.com,Fixed'))
         self.assertLess(rules.index('DOMAIN,qquote.futunn.com,REJECT'), rules.index('DOMAIN-SUFFIX,futunn.com,Fixed'))
@@ -107,7 +108,7 @@ class CommunityRouting(unittest.TestCase):
             self.assertGreater(idx, cidr_idx)
             self.assertLess(idx, opend_idx)
             self.assertLess(idx, geoip_idx)
-        for ov_cidr in ['119.28.37.0/24', '43.162.186.0/24', '43.162.190.0/24', '43.132.105.206/32']:
+        for ov_cidr in ['119.28.37.0/24', '43.162.186.0/24', '43.162.190.0/24', '43.132.105.206/32', '43.153.234.0/24', '43.132.138.0/24', '124.156.236.0/24', '43.153.165.37/32']:
             idx = rules.index(f'IP-CIDR,{ov_cidr},Fixed,no-resolve')
             self.assertGreater(idx, cidr_idx)
             self.assertLess(idx, opend_idx)
@@ -141,8 +142,10 @@ class CommunityRouting(unittest.TestCase):
         sr = routing.shadowrocket(source)
         lines = sr.split('[Rule]\n')[1].splitlines()
         self.assertIn('PROCESS-NAME,Futu_OpenD,Fixed', clash)
+        self.assertIn('AND,((NETWORK,UDP),(DST-PORT,7844)),REJECT', clash)
         self.assertNotIn('PROCESS-NAME,', sr)
-        expected = [x.replace(',Fixed', ',PROXY') for x in clash if not x.startswith('PROCESS-NAME,')]
+        self.assertNotIn('AND,', sr)
+        expected = [x.replace(',Fixed', ',PROXY') for x in clash if not x.startswith(('PROCESS-NAME,', 'AND,'))]
         expected = [
             ('DOMAIN-SET,' + routing.CN_SHADOWROCKET + ',DIRECT') if x.startswith('RULE-SET,') else x.replace('MATCH,', 'FINAL,')
             for x in expected

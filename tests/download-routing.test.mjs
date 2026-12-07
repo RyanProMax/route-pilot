@@ -61,11 +61,12 @@ const futuOverseasCidrs = [
   '43.130.30.0/24', '43.130.170.0/24', '43.132.105.206/32', '43.132.107.0/24', '43.135.64.0/24', '43.135.82.0/24',
   '43.160.156.0/24', '49.51.78.0/23', '119.28.141.0/24', '119.28.183.0/24', '124.156.124.0/24',
   '124.156.234.0/24', '129.226.79.0/24', '129.226.111.0/24', '170.106.48.0/23', '170.106.62.0/24',
-  '43.134.158.106/32', '43.132.138.6/32', '119.28.201.30/32', '49.51.77.113/32', '43.153.234.107/32',
+  '43.134.158.106/32', '43.132.138.0/24', '119.28.201.30/32', '49.51.77.113/32', '43.153.234.0/24',
   '43.153.249.33/32', '43.163.17.229/32', '170.106.201.0/24', '43.132.106.6/32', '43.132.106.8/32',
-  '43.132.138.67/32',
+  '124.156.236.0/24', '43.153.165.37/32',
 ];
 const futuProcesses = ['Futu_OpenD', 'Futubull', 'FutuNiuniu', 'FTNN', 'moomoo'];
+const clashReject = ['AND,((NETWORK,UDP),(DST-PORT,7844)),REJECT'];
 const extraProxyDomains = [
   'cursor.sh', 'cursor.com', 'cursorvm.com',
   'oaistatic.com', 'oaiusercontent.com', 'x.ai', 'perplexity.ai',
@@ -110,6 +111,7 @@ test('download preserves existing credentials and non-overridden routing on lega
   const migrated = JSON.parse(out);
   assert.deepEqual(migrated.rules, [
     ...expectedDirect,
+    ...clashReject,
     ...futuReject(),
     ...futu('Tokyo'),
     ...futuCidrs('Tokyo'),
@@ -151,6 +153,7 @@ test('Shadowrocket only touches the rule section, omits PROCESS-NAME, normalizes
     ...lines.slice(7),
   ]);
   assert.ok(!out.includes('PROCESS-NAME,'));
+  assert.ok(!out.includes('AND,'));
   assert.ok(!out.includes('GEOIP,CN,DIRECT,no-resolve'));
   assert.ok(out.indexOf('DOMAIN,conncn.webtcp.futunn.com,REJECT') < out.indexOf('DOMAIN-SUFFIX,futunn.com,RoutePilot'));
   assert.ok(out.indexOf('IP-CIDR,106.55.66.0/23,REJECT,no-resolve') < out.indexOf('GEOIP,CN,DIRECT'));
@@ -274,6 +277,7 @@ test('upgrades full Route Pilot Clash profile: Hysteria2, fallback, stack/sniffe
   const cidrIdx = parsed.rules.indexOf('IP-CIDR6,fe80::/10,DIRECT,no-resolve');
   const opendIdx = parsed.rules.indexOf('PROCESS-NAME,Futu_OpenD,东京 · 自动切换');
   const geoipIdx = parsed.rules.indexOf('GEOIP,CN,DIRECT');
+  assert.ok(parsed.rules.includes('AND,((NETWORK,UDP),(DST-PORT,7844)),REJECT'));
   assert.ok(cidrIdx >= 0 && opendIdx === cidrIdx + 1);
   assert.ok(parsed.rules.indexOf('DOMAIN,conncn.webtcp.futunn.com,REJECT') < parsed.rules.indexOf('DOMAIN-SUFFIX,futunn.com,东京 · 自动切换'));
   assert.ok(parsed.rules.indexOf('DOMAIN,conncn.platform.futunn.com,REJECT') < parsed.rules.indexOf('DOMAIN-SUFFIX,futunn.com,东京 · 自动切换'));
@@ -284,7 +288,7 @@ test('upgrades full Route Pilot Clash profile: Hysteria2, fallback, stack/sniffe
     const idx = parsed.rules.indexOf(`IP-CIDR,${cnCidr},REJECT,no-resolve`);
     assert.ok(idx >= 0 && idx < opendIdx && idx < geoipIdx);
   }
-  for (const ovCidr of ['119.28.37.0/24', '43.162.186.0/24', '43.162.190.0/24']) {
+  for (const ovCidr of ['119.28.37.0/24', '43.162.186.0/24', '43.162.190.0/24', '43.153.234.0/24', '43.132.138.0/24', '124.156.236.0/24', '43.153.165.37/32']) {
     const idx = parsed.rules.indexOf(`IP-CIDR,${ovCidr},东京 · 自动切换,no-resolve`);
     assert.ok(idx >= 0 && idx < opendIdx && idx < geoipIdx);
   }

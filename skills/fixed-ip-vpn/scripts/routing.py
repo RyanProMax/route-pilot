@@ -38,11 +38,12 @@ FUTU_OVERSEAS_CIDRS = [
     '43.130.30.0/24','43.130.170.0/24','43.132.105.206/32','43.132.107.0/24','43.135.64.0/24','43.135.82.0/24',
     '43.160.156.0/24','49.51.78.0/23','119.28.141.0/24','119.28.183.0/24','124.156.124.0/24',
     '124.156.234.0/24','129.226.79.0/24','129.226.111.0/24','170.106.48.0/23','170.106.62.0/24',
-    '43.134.158.106/32','43.132.138.6/32','119.28.201.30/32','49.51.77.113/32','43.153.234.107/32',
+    '43.134.158.106/32','43.132.138.0/24','119.28.201.30/32','49.51.77.113/32','43.153.234.0/24',
     '43.153.249.33/32','43.163.17.229/32','170.106.201.0/24','43.132.106.6/32','43.132.106.8/32',
-    '43.132.138.67/32',
+    '124.156.236.0/24','43.153.165.37/32',
 ]
 FUTU_PROCESSES = ['Futu_OpenD','Futubull','FutuNiuniu','FTNN','moomoo']
+CLASH_REJECT_RULES = ['AND,((NETWORK,UDP),(DST-PORT,7844)),REJECT']
 EXTRA_PROXY = ['cursor.sh','cursor.com','cursorvm.com','oaistatic.com','oaiusercontent.com','x.ai','perplexity.ai','t3.codes','t3coderelay.com','openrouter.ai','huggingface.co','ghcr.io','okx.com','bybit.com','coinbase.com','kraken.com','bitget.com','interactivebrokers.com','ibkr.com','tradingview.com','wise.com','stripe.com']
 DOMESTIC = ['qq.com','qpic.cn','qlogo.cn','weixin.com','wechat.com','weixin.qq.com','tenpay.com','gtimg.com','idqqimg.com','tencent.com','wechatpay.cn','duolingo.cn','baidustatic.com','mmstat.com','tanx.com','effirst.com','cmpassport.com','getui.com','miaozhen.com','shujupie.com','fengkongcloud.com','snssdk.com','amemv.com']
 # Keep the .com exceptions exact; other Duolingo hosts retain the imported policy.
@@ -105,7 +106,8 @@ def _clean_base(base, group):
     return cleaned
 
 def rules(group, source=None, include_process=True):
-    prefix=[f'DOMAIN-SUFFIX,{d},{group}' for d in PINNED]
+    prefix = list(CLASH_REJECT_RULES) if include_process else []
+    prefix += [f'DOMAIN-SUFFIX,{d},{group}' for d in PINNED]
     prefix += [f'DOMAIN,{d},REJECT' for d in FUTU_REJECT_DOMAINS]
     prefix += [f'DOMAIN-SUFFIX,{d},{group}' for d in FUTU]
     prefix += [f'DOMAIN,{d},{group}' for d in FUTU_EXACT]

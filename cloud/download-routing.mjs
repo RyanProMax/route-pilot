@@ -55,11 +55,12 @@ const futuOverseasCidrs = [
   '43.130.30.0/24', '43.130.170.0/24', '43.132.105.206/32', '43.132.107.0/24', '43.135.64.0/24', '43.135.82.0/24',
   '43.160.156.0/24', '49.51.78.0/23', '119.28.141.0/24', '119.28.183.0/24', '124.156.124.0/24',
   '124.156.234.0/24', '129.226.79.0/24', '129.226.111.0/24', '170.106.48.0/23', '170.106.62.0/24',
-  '43.134.158.106/32', '43.132.138.6/32', '119.28.201.30/32', '49.51.77.113/32', '43.153.234.107/32',
+  '43.134.158.106/32', '43.132.138.0/24', '119.28.201.30/32', '49.51.77.113/32', '43.153.234.0/24',
   '43.153.249.33/32', '43.163.17.229/32', '170.106.201.0/24', '43.132.106.6/32', '43.132.106.8/32',
-  '43.132.138.67/32',
+  '124.156.236.0/24', '43.153.165.37/32',
 ];
 const futuProcessList = ['Futu_OpenD', 'Futubull', 'FutuNiuniu', 'FTNN', 'moomoo'];
+const clashRejectRules = ['AND,((NETWORK,UDP),(DST-PORT,7844)),REJECT'];
 const extraProxySuffixList = [
   'cursor.sh', 'cursor.com', 'cursorvm.com',
   'oaistatic.com', 'oaiusercontent.com', 'x.ai', 'perplexity.ai',
@@ -125,6 +126,7 @@ const futuCnRejectCidrSet = new Set(futuCnRejectCidrs);
 const futuOverseasCidrSet = new Set(futuOverseasCidrs);
 const extraProxySuffixes = new Set(extraProxySuffixList);
 const futuProcessesLower = new Set(futuProcessList.map(p => p.toLowerCase()));
+const clashRejectRuleSet = new Set(clashRejectRules.map(r => r.toLowerCase()));
 const directRules = [
   ...directSuffixes.map(host => `DOMAIN-SUFFIX,${host},DIRECT`),
   ...exact.map(host => `DOMAIN,${host},DIRECT`),
@@ -168,10 +170,12 @@ function routedRules(rows, token, { includeProcess = false } = {}) {
     if (kind === 'domain-suffix' && (futuSuffixes.has(value) || extraProxySuffixes.has(value))) return false;
     if (kind === 'ip-cidr' && (futuCnRejectCidrSet.has(value) || futuOverseasCidrSet.has(value))) return false;
     if (includeProcess && kind === 'process-name' && futuProcessesLower.has(value)) return false;
+    if (includeProcess && clashRejectRuleSet.has(line.trim().toLowerCase())) return false;
     if (appleShadowedProxy.has(key) && directAppleKeys.has(key) && !isDirectOrBuiltin(action)) return false;
     return true;
   });
 
+  const clashReject = includeProcess && proxy ? clashRejectRules : [];
   const futuRejectDomainRules = proxy ? futuRejectDomains.map(host => `DOMAIN,${host},REJECT`) : [];
   const futuDomainRules = proxy
     ? [...futuSuffixList.map(host => `DOMAIN-SUFFIX,${host},${target}`), ...futuExactList.map(host => `DOMAIN,${host},${target}`)]
@@ -196,6 +200,7 @@ function routedRules(rows, token, { includeProcess = false } = {}) {
   if (processRules.length && lastPrivateIdx >= 0) {
     body = [
       ...directRules,
+      ...clashReject,
       ...futuRejectDomainRules,
       ...futuDomainRules,
       ...futuCidrRules,
@@ -207,6 +212,7 @@ function routedRules(rows, token, { includeProcess = false } = {}) {
   } else {
     body = [
       ...directRules,
+      ...clashReject,
       ...futuRejectDomainRules,
       ...futuDomainRules,
       ...futuCidrRules,
